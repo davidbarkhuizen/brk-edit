@@ -1,6 +1,6 @@
 //! Every case runs against a server inside the test, which plays back a script.
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use yoke_test::Request as Asked;
 
 use crate::ask::{Limits, ask_within};
-use crate::{Again, Call, Details, Failure, Stop, Tool, balance, details, models};
+use crate::{Again, Call, Details, Failure, Image, Stop, Tool, balance, details, models};
 use crate::{Ending, Event, Key, Kind, Message, Model, Phase, Request, Server, Usage};
 
 const BOTH: [Kind; 2] = [Kind::Ollama, Kind::DeepSeek];
@@ -162,9 +162,9 @@ fn request(kind: Kind, address: &str) -> Request {
         context: None,
         system: String::new(),
         messages: vec![
-            Message::User("one".into()),
+            Message::user("one"),
             said("two", "hm", &[]),
-            Message::User("three".into()),
+            Message::user("three"),
         ],
         tools: Vec::new(),
         last: false,
@@ -210,6 +210,14 @@ fn play(kind: Kind, script: Vec<Step>) -> Vec<Event> {
 fn failure(events: &[Event]) -> &str {
     match events.last() {
         Some(Event::Failed(Failure { why, .. })) => why,
+        other => panic!("did not fail: {other:?}"),
+    }
+}
+
+/// Whether to try again, and whether it counts as broken off.
+fn last(events: Vec<Event>) -> (Again, bool) {
+    match events.into_iter().last() {
+        Some(Event::Failed(Failure { again, broken, .. })) => (again, broken),
         other => panic!("did not fail: {other:?}"),
     }
 }
@@ -361,7 +369,7 @@ fn tools_and_results_are_sent_as_each_server_wants_them() {
                 text: text.into(),
             };
             request.messages = vec![
-                Message::User("one".into()),
+                Message::user("one"),
                 said("", "hm", &calls),
                 result("x", "1: a"),
                 result("y", "error: no"),
@@ -580,10 +588,6 @@ fn servers_that_cannot_be_reached_are_named() {
 
 #[test]
 fn each_failure_says_whether_to_try_again() {
-    let last = |events: Vec<Event>| match events.into_iter().last() {
-        Some(Event::Failed(Failure { again, begun, .. })) => (again, begun),
-        other => panic!("did not fail: {other:?}"),
-    };
     let later = |seconds| Again::Later(Some(Duration::from_secs(seconds)));
     for kind in BOTH {
         let status = |status| last(play(kind, vec![Send(whole(status, "{}"))]));
@@ -894,13 +898,15 @@ fn servers_describe_their_models() {
     let (found, _) = ask(
         Kind::DeepSeek,
         json!({ "data": [{ "id": "other" },
-            { "id": "small", "context_window": 1000, "effort": effort }] }),
+            { "id": "small", "context_window": 1000, "effort": effort,
+                "input_modalities": ["text", "image"] }] }),
     );
     let expected = Details {
         remote: Some(true),
         context: Some(1000),
         think: words(&["off", "low", "max"]),
         tools: None,
+        images: true,
     };
     assert_eq!(found, expected);
     // Both of Ollama's answers are in one here.
@@ -922,6 +928,7 @@ fn servers_describe_their_models() {
             context: Some(2000),
             think: words(think),
             tools: Some(false),
+            images: false,
         };
         assert_eq!(found, expected);
     }
@@ -954,4 +961,297 @@ fn what_is_said_before_the_dialog_comes_first() {
         let (_, body) = sent(kind, |_| {});
         assert_eq!(body["messages"][0]["role"], "user");
     }
+}
+
+/// The server's cache only helps if nothing before the new message changes.
+#[test]
+fn without_images_the_same_bytes_are_sent_as_ever() {
+    for kind in BOTH {
+        let server = fake(vec![Send(whole(200, ""))], None);
+        let mut request = request(kind, &server.address);
+        request.system = "be kind".into();
+        request.think = Some("low".into());
+        request.context = Some(4096);
+        request.last = true;
+        request.tools = vec![Tool {
+            name: "read".into(),
+            description: "Read it".into(),
+            parameters: json!({ "type": "object" }),
+        }];
+        request.messages.extend([
+            said("", "", &[call("x", "read", r#"{"path":"é\"\\"}"#)]),
+            Message::Result {
+                id: "x".into(),
+                name: "read".into(),
+                text: "1: a\n🙂\u{1b}".into(),
+            },
+        ]);
+        let (_stop, _events) = ask(PATIENT, request);
+        let asked = server.asked.recv_timeout(Duration::from_secs(10)).unwrap();
+        let expected = match kind {
+            Kind::Ollama => concat!(
+                r#"{"messages":[{"content":"be kind","role":"system"},"#,
+                r#"{"content":"one","role":"user"},"#,
+                r#"{"content":"two","role":"assistant","thinking":"hm"},"#,
+                r#"{"content":"three","role":"user"},"#,
+                r#"{"content":"","role":"assistant","tool_calls":[{"function":"#,
+                r#"{"arguments":{"path":"é\"\\"},"name":"read"},"id":"x","type":"function"}]},"#,
+                r#"{"content":"1: a\n🙂\u001b","role":"tool","tool_call_id":"x","#,
+                r#""tool_name":"read"}],"model":"small","options":{"num_ctx":4096},"#,
+                r#""stream":true,"think":"low","tools":[{"function":{"description":"Read it","#,
+                r#""name":"read","parameters":{"type":"object"}},"type":"function"}],"#,
+                r#""truncate":false}"#,
+            ),
+            Kind::DeepSeek => concat!(
+                r#"{"messages":[{"content":"be kind","role":"system"},"#,
+                r#"{"content":"one","role":"user"},"#,
+                r#"{"content":"two","reasoning_content":"hm","role":"assistant"},"#,
+                r#"{"content":"three","role":"user"},"#,
+                r#"{"content":"","reasoning_content":"","role":"assistant","#,
+                r#""tool_calls":[{"function":{"arguments":"{\"path\":\"é\\\"\\\\\"}","#,
+                r#""name":"read"},"id":"x","type":"function"}]},"#,
+                r#"{"content":"1: a\n🙂\u001b","role":"tool","tool_call_id":"x"}],"#,
+                r#""model":"small","reasoning_effort":"low","stream":true,"#,
+                r#""stream_options":{"include_usage":true},"thinking":{"type":"enabled"},"#,
+                r#""tool_choice":"none","tools":[{"function":{"description":"Read it","#,
+                r#""name":"read","parameters":{"type":"object"}},"type":"function"}]}"#,
+            ),
+        };
+        assert_eq!(String::from_utf8(asked.body).unwrap(), expected);
+        let length = expected.len().to_string();
+        let heading = asked.heading.to_lowercase();
+        assert!(heading.contains(&format!("\r\ncontent-length: {length}\r\n")));
+        assert!(!heading.contains("transfer-encoding"), "{heading}");
+    }
+}
+
+#[test]
+fn servers_say_whether_a_model_takes_images() {
+    let takes = |kind, body: Value| {
+        let server = fake(vec![Send(whole(200, &body.to_string()))], Some(json!({})));
+        details(&Server::fake(kind, server.address), "small").map(|found| found.images)
+    };
+    for (all, expected) in [
+        (json!(["text", "image"]), true),
+        (json!(["text"]), false),
+        (json!([]), false),
+        // None of these says it in a way that is known.
+        (Value::Null, false),
+        (json!("image"), false),
+        (json!({ "image": true }), false),
+        (json!([["image"], 1]), false),
+    ] {
+        let models = json!({ "data": [
+            { "id": "other", "input_modalities": ["image"] },
+            { "id": "small", "input_modalities": all },
+        ] });
+        assert_eq!(takes(Kind::DeepSeek, models), Ok(expected), "{all}");
+        let all = all.to_string().replace("image", "vision");
+        let all: Value = serde_json::from_str(&all).unwrap();
+        let shown = json!({ "capabilities": all });
+        assert_eq!(takes(Kind::Ollama, shown), Ok(expected), "{all}");
+    }
+    assert_eq!(takes(Kind::DeepSeek, json!({ "data": [] })), Ok(false));
+    for kind in BOTH {
+        assert_eq!(takes(kind, json!({})), Ok(false));
+        // This is not an answer.
+        let server = fake(vec![Send(whole(503, "{}"))], None);
+        assert!(details(&Server::fake(kind, server.address), "small").is_err());
+    }
+}
+
+fn pictures(all: &[&str]) -> Message {
+    let image = |base64: &&str| Image {
+        mime: "image/png",
+        base64: (*base64).into(),
+    };
+    Message::User {
+        text: "what is it?".into(),
+        images: all.iter().map(image).collect(),
+    }
+}
+
+#[test]
+fn images_are_sent_as_each_server_wants_them() {
+    let sent = |kind| {
+        let (_, body) = sent(kind, |request| {
+            let mut first = pictures(&["AAAA", "BBBB"]);
+            if let Message::User { images, .. } = &mut first {
+                images[1].mime = "image/jpeg";
+            }
+            request.messages = vec![first, said("a cat", "", &[]), Message::user("sure?")];
+        });
+        body["messages"].clone()
+    };
+    let messages = sent(Kind::Ollama);
+    let expected = json!({ "role": "user", "content": "what is it?", "images": ["AAAA", "BBBB"] });
+    assert_eq!(messages[0], expected);
+    assert_eq!(messages[2], json!({ "role": "user", "content": "sure?" }));
+
+    let messages = sent(Kind::DeepSeek);
+    let expected = json!({ "role": "user", "content": [
+        { "type": "text", "text": "what is it?" },
+        { "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } },
+        { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,BBBB" } },
+    ] });
+    assert_eq!(messages[0], expected);
+    assert_eq!(messages[2], json!({ "role": "user", "content": "sure?" }));
+}
+
+/// More than the system keeps for a connection whose other side does not read.
+const LARGE: usize = 24 << 20;
+
+/// A server that gets the connection once the heading of a request is read.
+fn reading(server: impl FnOnce(TcpStream) + std::marker::Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (mut heading, mut byte) = (Vec::new(), [0]);
+        while !heading.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            heading.extend(byte);
+        }
+        server(stream);
+    });
+    address
+}
+
+/// With a picture of that size, or else as much text.
+fn large(kind: Kind, address: &str, images: bool) -> Request {
+    let content = "A".repeat(LARGE);
+    let message = match images {
+        true => pictures(&[&content]),
+        false => Message::user(content),
+    };
+    Request {
+        messages: vec![message],
+        ..request(kind, address)
+    }
+}
+
+#[test]
+fn a_request_that_is_sent_slowly_is_not_given_up() {
+    let limits = Limits {
+        quiet: Duration::from_millis(20),
+        dead: Duration::from_secs(1),
+        silent: Duration::from_secs(60),
+    };
+    // Longer than a dead server gets. The rest is more than the system keeps,
+    // so sending has not ended before.
+    let address = reading(|mut stream| {
+        let mut part = vec![0; LARGE / 80];
+        for _ in 0..40 {
+            stream.read_exact(&mut part).unwrap();
+            thread::sleep(Duration::from_millis(50));
+        }
+        let rest = (LARGE - 40 * part.len()) as u64;
+        io::copy(&mut stream.try_clone().unwrap().take(rest), &mut io::sink()).unwrap();
+        let end = end(Kind::DeepSeek, "stop");
+        let heading = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+        stream.write_all(&[&heading[..], &end].concat()).unwrap();
+        hang(&mut stream);
+    });
+    let (_stop, events) = ask(limits, large(Kind::DeepSeek, &address, true));
+    assert_eq!(rest(&events), [Event::Done(COUNTED, Ending::Whole)]);
+}
+
+#[test]
+fn a_server_that_stops_reading_is_given_up() {
+    let limits = Limits {
+        quiet: Duration::from_millis(20),
+        dead: Duration::from_millis(500),
+        silent: Duration::from_secs(60),
+    };
+    let (arrive, arrived) = channel();
+    let stops_reading = || {
+        let arrive = arrive.clone();
+        reading(move |mut stream| {
+            // Until the test has its answer: reading would be a sign of life.
+            let (go_on, wait) = channel::<()>();
+            arrive.send(go_on).unwrap();
+            let _ = wait.recv();
+            hang(&mut stream);
+        })
+    };
+    let address = stops_reading();
+    let (_stop, events) = ask(limits, large(Kind::DeepSeek, &address, true));
+    let _held = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+    let events = rest(&events);
+    assert!(failure(&events).contains("nothing for"), "{events:?}");
+    assert_eq!(last(events), (Again::Later(None), true));
+    // The user does not have to wait for that.
+    let address = stops_reading();
+    let (stop, events) = ask(PATIENT, large(Kind::DeepSeek, &address, true));
+    let _held = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+    stop.stop();
+    assert_eq!(rest(&events), [Event::Stopped]);
+}
+
+#[test]
+fn a_model_that_looks_at_a_picture_for_long_is_waited_for() {
+    let limits = Limits {
+        quiet: Duration::from_millis(20),
+        dead: Duration::from_millis(500),
+        silent: Duration::from_secs(60),
+    };
+    // All of the request is there, and then nothing comes for longer than a
+    // dead server gets. But Ollama says that it is at work.
+    let kind = Kind::Ollama;
+    let script = vec![Pause(1_500), start(), Send(end(kind, "stop"))];
+    let loaded = json!({ "models": [{ "name": "small" }] });
+    let server = fake(script, Some(loaded));
+    let mut request = request(kind, &server.address);
+    request.messages = vec![pictures(&["AAAA"])];
+    let (_stop, events) = ask(limits, request);
+    assert_eq!(next(&events), Event::Waiting(Phase::Sent));
+    assert_eq!(next(&events), Event::Waiting(Phase::ReadingMessages));
+    assert_eq!(rest(&events), [Event::Done(COUNTED, Ending::Whole)]);
+}
+
+#[test]
+fn images_that_a_server_refuses_are_not_sent_without_end() {
+    let with = |kind, script: Vec<Step>| {
+        let server = fake(script, Some(json!({ "models": [] })));
+        let mut request = request(kind, &server.address);
+        request.messages.push(pictures(&["AAAA"]));
+        let (_stop, events) = ask(PATIENT, request);
+        rest(&events)
+    };
+    for kind in BOTH {
+        // As both answer to a damaged picture.
+        let said = "the image is damaged";
+        let body = match kind {
+            Kind::Ollama => json!({ "error": said }),
+            Kind::DeepSeek => json!({ "error": { "message": said, "param": null } }),
+        };
+        let events = with(kind, vec![Send(whole(400, &body.to_string()))]);
+        let why = failure(&events);
+        assert!(why.ends_with("status 400: the image is damaged"), "{why}");
+        assert_eq!(last(events).0, Again::Never);
+
+        // No reply, although the server has got it.
+        for script in [vec![Send(whole(500, "{}"))], vec![], vec![start()]] {
+            assert_eq!(last(with(kind, script)), (Again::Later(None), true));
+        }
+    }
+    // It refuses before it has read all, so its answer is lost. Without
+    // images, this does not count.
+    for images in [true, false] {
+        let address = reading(|mut stream| {
+            let _ = stream.write_all(&whole(413, "{}"));
+        });
+        let (_stop, events) = ask(PATIENT, large(Kind::DeepSeek, &address, images));
+        let events = rest(&events);
+        assert!(failure(&events).contains("lost the connection"));
+        assert_eq!(last(events), (Again::Later(None), images));
+    }
+    // It was never sent.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", gone.local_addr().unwrap());
+    drop(gone);
+    let mut request = request(Kind::Ollama, &address);
+    request.messages.push(pictures(&["AAAA"]));
+    let (_stop, events) = ask(PATIENT, request);
+    assert_eq!(last(rest(&events)), (Again::Later(None), false));
 }

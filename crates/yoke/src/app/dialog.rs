@@ -371,7 +371,7 @@ impl Dialog {
             if !exchange.counts(tools) {
                 continue;
             }
-            messages.push(Message::User(exchange.sent_with_note(tools)));
+            messages.push(Message::user(exchange.sent_with_note(tools)));
             if tools {
                 let steps = exchange.steps.iter().filter(|step| step.sent);
                 messages.extend(steps.flat_map(step_messages));
@@ -385,7 +385,7 @@ impl Dialog {
                 calls: Vec::new(),
             });
         }
-        messages.push(Message::User(question.sent_with_note(tools)));
+        messages.push(Message::user(question.sent_with_note(tools)));
         messages.extend(question.steps.iter().flat_map(step_messages));
         messages
     }
@@ -818,7 +818,7 @@ impl App {
             let start = start.and_then(|folder| llm::start(&folder, want));
             send(Update::Ready(number, Box::new(start.clone())));
             let start = start.ok().filter(|start| !start.model.is_empty());
-            if let Some(details) = start.and_then(|start| start.details()) {
+            if let Some(Ok(details)) = start.map(|start| start.details()) {
                 send(Update::Details(number, details));
             }
         });
@@ -950,7 +950,7 @@ impl App {
         });
         if let Some((Some(start), number)) = asked {
             self.in_background(id, move |send| {
-                if let Some(details) = start.details() {
+                if let Ok(details) = start.details() {
                     send(Update::Details(number, details));
                 }
             });
@@ -1287,7 +1287,7 @@ impl App {
             return;
         };
         self.in_background(id, move |send| {
-            if let Some(details) = start.details() {
+            if let Ok(details) = start.details() {
                 send(Update::Details(number, details));
             }
         });

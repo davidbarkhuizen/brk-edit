@@ -274,12 +274,13 @@ impl Start {
         }
     }
 
-    /// What the server says about the model. Waits for its answer.
-    pub fn details(&self) -> Option<Details> {
-        let mut details = details(&self.server, &self.model).ok()?;
+    /// What the server says about the model, or why it says nothing. Waits for
+    /// its answer.
+    pub fn details(&self) -> Result<Details, String> {
+        let mut details = details(&self.server, &self.model)?;
         // Ollama is told to use this size instead.
         details.context = self.context.map(u64::from).or(details.context);
-        Some(details)
+        Ok(details)
     }
 }
 
@@ -642,7 +643,7 @@ pub fn ask_each_line(
         ""
     };
     eprintln!("{}{remote}, {}", start.server, printable(&start.model));
-    let details = allowed.any().then(|| start.details()).flatten();
+    let details = allowed.any().then(|| start.details()).and_then(Result::ok);
     let context = details.as_ref().and_then(|details| details.context);
     if details.is_some_and(|details| details.tools == Some(false)) {
         return Err(failed(format!("{} cannot use tools", start.model)));
@@ -731,7 +732,7 @@ pub fn ask_each_line(
                 round = Round::new(start.common.limit, context);
                 complete = begun;
                 tries = Tries::default();
-                dialog.push(Message::User(notes::before(note.as_deref(), text)));
+                dialog.push(Message::user(notes::before(note.as_deref(), text)));
                 doing = Some(ask(&dialog, &allowed, round.last));
             } else if !more {
                 break;

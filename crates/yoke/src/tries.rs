@@ -12,7 +12,7 @@ pub const PAUSE: Duration = Duration::from_secs(2);
 /// The pauses, each as so many of the first one. The last one stays.
 const PAUSES: [u32; 6] = [1, 2, 4, 8, 15, 30];
 
-/// So many replies in a row may break off. Each may cost money, and the reason
+/// So many tries in a row may break off. Each may cost money, and the reason
 /// may be in the request.
 const BROKEN: u32 = 5;
 
@@ -31,7 +31,7 @@ impl Tries {
             return Err(failure.why.clone());
         };
         self.since.get_or_insert_with(Instant::now);
-        self.broken += u32::from(failure.begun);
+        self.broken += u32::from(failure.broken);
         if self.broken >= BROKEN {
             return Err(format!("{}, {BROKEN} times in a row", failure.why));
         }
@@ -61,9 +61,9 @@ pub fn later(pause: Duration, again: impl FnOnce() + Send + 'static) -> Sender<(
 mod tests {
     use super::*;
 
-    fn failure(again: Again, begun: bool) -> Failure {
+    fn failure(again: Again, broken: bool) -> Failure {
         let why = "gone".into();
-        Failure { why, again, begun }
+        Failure { why, again, broken }
     }
 
     #[test]

@@ -82,6 +82,8 @@ pub struct Details {
     pub think: Vec<String>,
     /// Whether it can call tools. None if the server does not say.
     pub tools: Option<bool>,
+    /// Whether it takes images. Not if the server does not say.
+    pub images: bool,
 }
 
 impl Server {

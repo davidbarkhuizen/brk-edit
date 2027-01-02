@@ -1,8 +1,10 @@
 //! What the servers send and expect.
 
+use std::iter;
+
 use serde_json::{Value, json};
 
-use crate::{Call, Details, Kind, Message, Model, Phase, Request, Usage};
+use crate::{Call, Details, Image, Kind, Message, Model, Phase, Request, Usage};
 
 /// Something in one line of a reply.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,7 +91,13 @@ pub fn body(request: &Request) -> Value {
 
 fn message(kind: Kind, message: &Message) -> Value {
     match message {
-        Message::User(text) => json!({ "role": "user", "content": text }),
+        Message::User { text, images } => {
+            let mut message = json!({ "role": "user", "content": text });
+            if !images.is_empty() {
+                add_images(kind, &mut message, images);
+            }
+            message
+        }
         Message::Model {
             text,
             thinking,
@@ -114,6 +122,21 @@ fn message(kind: Kind, message: &Message) -> Value {
                 result["tool_name"] = name.as_str().into();
             }
             result
+        }
+    }
+}
+
+/// They come after the text, in order, as it says which is which.
+fn add_images(kind: Kind, message: &mut Value, images: &[Image]) {
+    match kind {
+        Kind::Ollama => message["images"] = images.iter().map(|image| &*image.base64).collect(),
+        Kind::DeepSeek => {
+            let text = json!({ "type": "text", "text": message["content"].take() });
+            let images = images.iter().map(|Image { mime, base64 }| {
+                let url = format!("data:{mime};base64,{base64}");
+                json!({ "type": "image_url", "image_url": { "url": url } })
+            });
+            message["content"] = iter::once(text).chain(images).collect();
         }
     }
 }
@@ -302,6 +325,7 @@ pub fn deepseek_details(models: &Value, model: &str) -> Details {
         context: found.and_then(|m| m["context_window"].as_u64()),
         think,
         tools: None,
+        images: found.is_some_and(|m| lists(&m["input_modalities"], "image")),
     }
 }
 
@@ -312,8 +336,7 @@ pub fn ollama_details(shown: &Value) -> Details {
         Value::Bool(false) => Some("off".to_owned()),
         value => value.as_str().map(str::to_owned),
     };
-    let able = shown["capabilities"].as_array();
-    let able = |what: &str| able.is_some_and(|all| all.iter().any(|c| c == what));
+    let able = |what| lists(&shown["capabilities"], what);
     let think: Vec<_> = match shown["thinking"]["values"].as_array() {
         Some(values) => values.iter().filter_map(level).collect(),
         // Older servers only say that it can think.
@@ -328,7 +351,14 @@ pub fn ollama_details(shown: &Value) -> Details {
         // A single one is no choice.
         think: if think.len() > 1 { think } else { Vec::new() },
         tools: shown["capabilities"].is_array().then(|| able("tools")),
+        images: able("vision"),
     }
+}
+
+/// Whether this is a list with that word in it.
+fn lists(value: &Value, word: &str) -> bool {
+    let mut all = value.as_array().into_iter().flatten();
+    all.any(|one| one == word)
 }
 
 /// A model in Ollama's list of those that are loaded.

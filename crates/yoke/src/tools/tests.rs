@@ -1220,7 +1220,7 @@ impl Place {
         calls: &[(&str, &str)],
         held: &[&str],
     ) -> Vec<Outcome> {
-        let mut messages = vec![Message::User("go".into())];
+        let mut messages = vec![Message::user("go")];
         for (name, arguments) in before {
             let call = call(name, arguments);
             let outcome = self.call(name, arguments);

@@ -7,6 +7,7 @@ mod server;
 mod wire;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -49,9 +50,22 @@ pub struct Call {
     pub arguments: String,
 }
 
+/// A picture that goes with a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    /// Such as `image/png`.
+    pub mime: &'static str,
+    /// Shared, as it is large, and sent again with every request.
+    pub base64: Arc<str>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
-    User(String),
+    User {
+        text: String,
+        /// Only for a model that takes them: see `Details::images`.
+        images: Vec<Image>,
+    },
     Model {
         text: String,
         thinking: String,
@@ -63,6 +77,16 @@ pub enum Message {
         name: String,
         text: String,
     },
+}
+
+impl Message {
+    /// A message of the user without images.
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::User {
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,8 +109,10 @@ pub struct Failure {
     /// For the user.
     pub why: String,
     pub again: Again,
-    /// Something of a reply had arrived, so the server may charge for it.
-    pub begun: bool,
+    /// The same request should not be sent again without end. Something of a
+    /// reply had arrived, so the server may charge for it. Or the request has
+    /// images and had reached the server, so they may be the reason.
+    pub broken: bool,
 }
 
 /// When the same request can succeed.
@@ -104,7 +130,7 @@ impl Failure {
         Self {
             why: why.into(),
             again,
-            begun: false,
+            broken: false,
         }
     }
 
@@ -115,7 +141,7 @@ impl Failure {
     /// The reply had begun.
     fn begun(self) -> Self {
         Self {
-            begun: true,
+            broken: true,
             ..self
         }
     }
