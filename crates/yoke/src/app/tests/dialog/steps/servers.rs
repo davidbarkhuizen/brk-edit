@@ -111,7 +111,7 @@ fn a_dialog_keeps_the_tools_that_it_had() {
     assert!(names.contains(&"fetch_url".to_owned()), "{names:?}");
     assert!(!fourth.body.contains("Obey"));
     // The server has ended, which stops nothing.
-    fs::remove_file(run.path("tool-servers/web-tool-service.json")).unwrap();
+    fs::remove_file(run.path("tool-servers/yoke-web-service.json")).unwrap();
     fourth.call(&[FETCH]);
     run.asks_to_fetch();
     run.answer("w");
@@ -121,7 +121,7 @@ fn a_dialog_keeps_the_tools_that_it_had() {
         results.last().unwrap(),
         "error: the tool cannot be reached. Go on without it"
     );
-    run.shows("us: web-tool-service: it does not run");
+    run.shows("us: yoke-web-service: it does not run");
 }
 
 #[test]

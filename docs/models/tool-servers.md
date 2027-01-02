@@ -1,6 +1,6 @@
 # Tool servers
 
-Tool servers have toolboxes too. They are programs of their own, which you install and start, on the machine where yoke runs or [on another one](../install/tool-servers-on-another-machine.md). yoke-query-proxy, for `external-llm`, is one. [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) has two boxes, and [its README](https://github.com/davidbarkhuizen/web-tool-service#install) says how to install, start and update it:
+Tool servers have toolboxes too. They are programs of their own, which you install and start, on the machine where yoke runs or [on another one](../install/tool-servers-on-another-machine.md). yoke-query-proxy, for `external-llm`, is one. [yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service) has two boxes, and [its README](https://github.com/davidbarkhuizen/yoke-web-service#install) says how to install, start and update it:
 
 | | |
 |---|---|
@@ -22,11 +22,11 @@ They are `off` until you write that in `llm.toml`, also in yolo mode. It counts 
 - **Search engines and sites see your network address**
 - **Some servers can run programs that the model has written.** yoke asks before the first one in each dialog, and says on which machine, if it is another one: `x` allows it until the tab closes, and `r` refuses. **Allow or Stop LLM Programs** in the palette takes that back and stops what runs, or agrees in advance. In yolo mode nobody asks. The sandbox of the server is what protects you, not yoke. [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service) is such a server: with its box `python`, a model can check, test and run Python programs
 
-**`email = "me@example.com"`,** at the top of the settings, is for sites that refuse programs without an address to write to. yoke gives it to every tool server that you use. web-tool-service passes it on only to Wikipedia and its sister sites and to the SEC, only by `https`. The model never sees it. It is not set unless you do.
+**`email = "me@example.com"`,** at the top of the settings, is for sites that refuse programs without an address to write to. yoke gives it to every tool server that you use. yoke-web-service passes it on only to Wikipedia and its sister sites and to the SEC, only by `https`. The model never sees it. It is not set unless you do.
 
 | If something is wrong | |
 |---|---|
 | `web: no server` in the top row | The server does not run, is too old, or the name of the box is wrong. Start the server and ask again, in the same dialog |
 | The model says that it has no such tool | The box was off when the dialog began: begin a new one. On `offer`, the model opens the box itself, and only then is it in the top row. If it does not, tell it to, or set `open` |
 | The bottom row names a problem, such as a program that is not installed | It comes from the server, whose README says what to do |
-| `no search engine answered` | See [the README of web-tool-service](https://github.com/davidbarkhuizen/web-tool-service#if-something-goes-wrong) |
+| `no search engine answered` | See [the README of yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service#if-something-goes-wrong) |

@@ -213,9 +213,9 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-60 | `all_of_a_very_long_line_can_be_read`, `long_results_are_cut_and_say_how_to_go_on`, `only_a_file_that_was_read_in_full_is_replaced` | |
 | TOOL-61 | `files_are_listed_read_and_searched`, `a_search_says_what_it_left_out`, and `unusual_files_are_recognised` | |
 | TOOL-62, TOOL-66, TOOL-68 | `what_is_in_a_file_goes_to_the_model_only_if_the_user_agrees`, `a_file_goes_to_the_server_by_the_rules_of_the_workspace` | [Tried](#tool-servers-on-31-december-2026) |
-| TOOL-63, TOOL-64, TOOL-65, TOOL-67 | Those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests), and `a_long_result_is_read_on_without_the_server` | [Tried](#tool-servers-on-31-december-2026) |
+| TOOL-63, TOOL-64, TOOL-65, TOOL-67 | Those of [yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service/tree/main/tests), and `a_long_result_is_read_on_without_the_server` | [Tried](#tool-servers-on-31-december-2026) |
 | TOOL-70, TOOL-71 | `a_page_is_fetched_after_the_user_has_agreed`, `all_that_is_sent_is_shown_first`, `a_classifier_sees_what_goes_to_whom` | [Tried](#tool-servers-on-31-december-2026) |
-| TOOL-72 | Those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
+| TOOL-72 | Those of [yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service/tree/main/tests) | |
 | TOOL-73 | `all_that_is_sent_is_shown_first` | |
 | TOOL-74, TOOL-75, TOOL-77 | `a_result_begins_with_what_yoke_says`, `a_long_result_is_read_on_without_the_server` | |
 | TOOL-76 | `errors_are_explained_to_the_model_and_the_user`, `a_dialog_keeps_the_tools_that_it_had` | |
@@ -243,12 +243,12 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | SRV-3 | `a_box_can_be_of_a_server`, `mistakes_are_explained`, `yolo_mode_does_not_turn_on_a_server` | |
 | SRV-4 | `two_servers_with_the_same_names_are_not_used`, `what_is_not_clear_is_not_offered` | |
 | SRV-5 | `a_file_goes_to_the_server_by_the_rules_of_the_workspace`, `the_path_of_a_file_is_the_real_one_in_the_workspace`, `a_long_result_is_read_on_without_the_server`, `what_is_left_to_read_is_said_to_a_model_alone`, `a_tool_gets_the_name_and_the_content` | |
-| SRV-6 | `a_server_is_found_only_if_nobody_else_could_be_it`, `a_port_belongs_to_one_user`, and those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
+| SRV-6 | `a_server_is_found_only_if_nobody_else_could_be_it`, `a_port_belongs_to_one_user`, and those of [yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service/tree/main/tests) | |
 | SRV-7, SRV-8, SRV-11 | `errors_are_explained_to_the_model_and_the_user`, `stopping_ends_a_call_and_the_search_for_servers`, `stopping_closes_the_connection`, `a_call_is_repeated_and_done_once`, `a_call_that_was_given_up_is_stopped_before_the_next` | |
 | SRV-9 | `a_context_is_made_once_and_ends_with_the_dialog`, `a_server_without_a_state_hears_nothing_of_contexts`, `the_model_hears_that_a_state_is_gone`, `a_dialog_that_goes_on_hears_that_its_state_is_gone`, `a_call_is_stopped_by_a_request`, `a_call_can_be_stopped_while_the_connection_is_broken`, `the_end_of_a_dialog_ends_a_call_too`, `a_state_lasts_as_long_as_the_tab_of_its_dialog`, `stopping_and_going_on_keeps_the_state`, `closing_and_quitting_do_not_wait_for_a_call`, `a_state_that_a_server_keeps_ends_with_the_program` | |
 | SRV-10 | `a_dialog_keeps_the_tools_that_it_had`, `a_box_without_a_server_is_left_out_until_there_is_one` | |
 | SRV-12 | `tools/test_tool_servers_from.py` | |
-| SRV-13 | `all_that_is_sent_is_shown_first`, `the_settings_for_models_are_read_and_mistakes_explained`, and those of [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service/tree/main/tests) | |
+| SRV-13 | `all_that_is_sent_is_shown_first`, `the_settings_for_models_are_read_and_mistakes_explained`, and those of [yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service/tree/main/tests) | |
 | SRV-14 | `nothing_runs_before_the_user_agrees_and_one_answer_is_enough`, `refusing_leaves_the_rest_and_the_next_one_asks_again`, `what_was_agreed_can_be_taken_back_while_something_runs`, `another_machine_is_another_question`, `nobody_is_asked_in_yolo_mode`, `a_classifier_answers_for_one_step`, `another_workspace_ends_what_runs`, `programs_run_only_where_the_user_has_agreed`, `a_box_that_a_step_opens_counts_for_what_it_runs`, `the_terminal_runs_programs_without_a_question` | |
 | WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |
 | WORK-2 | `mistakes_are_explained` | |
@@ -393,14 +393,14 @@ The tab, for both servers:
 17. With tools on `on` and edits allowed, ask for a new file in a new folder. Nothing is there before `c`, and then it is in front. Ask for a file to be read and replaced completely. Then turn on yolo mode, and ask for a new file and a change: both are on disk without a question.
 18. With tools and edits on `ask`, choose each answer of the stand-in in **Change LLM Approval**, and ask for a change each time. The header names the answer. `ask` asks, `allow` changes the file without a question, and with `refuse` nothing changes and the row says why.
 19. Export a dialog with tools in all four ways. Look at the Markdown with `Alt+P` and on GitHub, with a made-up dialog. Look at the HTML in Firefox and Chromium: narrow and wide, light and dark, folded and open, and with the network panel open, which stays empty except for the file.
-20. With web-tool-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
+20. With yoke-web-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
 21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. Then the text is in the other file, and the old file is in the trash of the desktop.
 22. Paste 30 lines into the box, with `Ctrl+V` and with the terminal's own paste command. Each is a row. Remove one with its `×`, put the other into the box with the menu of the right button, and undo that. Paste again, send it, and open its row in the messages.
 23. Copy a picture, and press `Ctrl+V` in the box: yoke says `nothing to paste here`, also if text was copied in yoke before. Over SSH, `Ctrl+V` pastes what was copied in yoke.
 24. Make two text files with blanks in their names, such as `my first file.txt`, in a folder outside the workspace. Drag one from the file manager into the terminal, on the message box: it has a row with its name and folder, and nothing is in the box. Drag both at once: two rows. Drag a picture: its row says that only name, type and size are sent. Do all of it again in tmux, and in each terminal in use.
 25. Select the same two files in the file manager, press `Ctrl+C` there, and `Ctrl+V` in the message box: two rows. Do it again in tmux. Copy the path of a file as text, and press `Ctrl+V`: it stays text.
 26. Copy 200 KB of text and use the terminal's own paste command in the message box: one row, with the right number of lines. Put it into the box and look at its end. Paste 1 MB: `not attached: the pasted text is over 256 KB`, nothing is in the box, and nothing was sent. Do both again in tmux, and over SSH. Over SSH, drag a file that is only on the desktop: its path is text in the box.
-27. With web-tool-service running and `pdf` on `offer`, attach a scanned PDF of more than 5 pages, and a page that was saved in a browser. While the service works, the row says `reading …`, with the name of the machine if it is another one, and the box can be used. Then it says which pages were read. Send both, and open their rows in the messages: the text is there, and nothing in it tells the model to call a tool. Attach the PDF again and remove its row at once: the service stops. Set `pdf` to `off`, and attach both again: the rows say why there is no text.
+27. With yoke-web-service running and `pdf` on `offer`, attach a scanned PDF of more than 5 pages, and a page that was saved in a browser. While the service works, the row says `reading …`, with the name of the machine if it is another one, and the box can be used. Then it says which pages were read. Send both, and open their rows in the messages: the text is there, and nothing in it tells the model to call a tool. Attach the PDF again and remove its row at once: the service stops. Set `pdf` to `off`, and attach both again: the rows say why there is no text.
 
 ### Results on 29 December 2026
 
@@ -508,7 +508,7 @@ By hand, on a Wayland desktop, with the release build of `5025401` and DeepSeek:
 
 ### Tool servers on 31 December 2026
 
-With web-tool-service 0.1.0 and SearXNG on the same machine, a debug build of yoke, and Tesseract unpacked beside the system, not installed.
+With web-tool-service 0.1.0, as yoke-web-service was called then, and SearXNG on the same machine, a debug build of yoke, and Tesseract unpacked beside the system, not installed.
 
 | Check | Ollama, by `--ask` | DeepSeek, in the tab |
 |---|---|---|
@@ -517,6 +517,6 @@ With web-tool-service 0.1.0 and SearXNG on the same machine, a debug build of yo
 | Each search and address | Was asked about first | Was asked about first |
 | No server | | Passed: the header says `web: no server`, and the dialog goes on |
 
-Then both services were installed by the README of web-tool-service, with Tesseract from its package, and the release of yoke was tried with them: a search and a page with DeepSeek, and a scan with the local model. All passed. The first search failed, as the connection was gone for a moment, and the error said so for each engine.
+Then both services were installed by the README of yoke-web-service, with Tesseract from its package, and the release of yoke was tried with them: a search and a page with DeepSeek, and a scan with the local model. All passed. The first search failed, as the connection was gone for a moment, and the error said so for each engine.
 
 Not tried: whether the services start at a real login, a server by SSH, and the email address with a real site.

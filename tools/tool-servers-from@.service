@@ -5,7 +5,7 @@ Description=Tool servers of %i, by SSH
 
 [Service]
 # Names of servers that do not run there do no harm.
-ExecStart=%h/.local/bin/tool-servers-from %i web-tool-service yoke-query-proxy
+ExecStart=%h/.local/bin/tool-servers-from %i yoke-web-service yoke-query-proxy
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes

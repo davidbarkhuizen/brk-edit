@@ -22,9 +22,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now tool-servers-from@me@server.local
 ```
 
-3. Turn off the same servers here, as **one that runs here is always used first:** `systemctl --user disable --now searxng web-tool-service`
+3. Turn off the same servers here, as **one that runs here is always used first:** `systemctl --user disable --now searxng yoke-web-service`
 
-The unit names web-tool-service and yoke-query-proxy. For others, add their names to its line `ExecStart`.
+The unit names yoke-web-service and yoke-query-proxy. For others, add their names to its line `ExecStart`.
 
 **debug-sandbox-service does not need this.** It runs programs that a model has written, on a machine of its own, and has its own way to connect, with SSH certificates: [its guide](https://github.com/davidbarkhuizen/debug-sandbox-service/blob/main/docs/ssh.md). Both ways can run side by side.
 

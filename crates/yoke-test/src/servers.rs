@@ -46,12 +46,12 @@ pub fn server(name: &str, boxes: &[&str], tools: Value) -> Value {
     })
 }
 
-/// Something like web-tool-service.
+/// Something like yoke-web-service.
 pub fn web() -> Value {
     let fetch = json!({ "sends_to": "any site", "returns": "stranger" });
     let read = json!({ "files": ["path"], "returns": "private" });
     server(
-        "web-tool-service",
+        "yoke-web-service",
         &["web", "pdf"],
         json!([
             tool("fetch_url", "web", "url", fetch),
