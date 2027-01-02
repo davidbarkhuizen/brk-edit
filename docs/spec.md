@@ -318,7 +318,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | ID | Requirement |
 |---|---|
 | ATT-1 | Files, and text that is pasted into the message box and has more than 2,000 characters or 20 lines, are attached to the message. Shorter text goes into the box. Files come by being dragged into the terminal, by `Ctrl+V` after copying them in another program, or by path, with **Attach File to LLM Dialog…**. Pasting anywhere else stays as it is |
-| ATT-2 | Each attachment has a row above the box, with its name, type and size, and what the model will get. It also says in which folder a file outside the workspace is, and where a link leads. The last 4 are shown, and how many more there are. If the dialog has fewer than 12 rows, one line names them all |
+| ATT-2 | Each attachment has a row above the box, with its name, type and size, and what the model will get. It also says in which folder a file outside the workspace is, and where a link leads, if there is room. The last 4 are shown, and how many more there are. If the dialog has fewer than 12 rows, one line names them all |
 | ATT-3 | The model's server gets nothing of it before the message is sent |
 | ATT-4 | If the content is not sent, the row says so and why, and the model is told too |
 | ATT-5 | Each attachment can be removed before sending: with a click on its `×`, with `Backspace` at the start of the box, which takes the last one, and with **Remove Attachment…** |

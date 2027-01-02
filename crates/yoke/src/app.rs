@@ -1568,7 +1568,10 @@ impl App {
                     self.key(key);
                 }
             }
-            Event::Paste(text) => self.pasted(text),
+            Event::Paste(text) => {
+                self.notice.clear();
+                self.pasted(text);
+            }
             Event::PasteBroke => {
                 self.notice = "the paste broke off: what comes next is lost until you pause".into();
             }

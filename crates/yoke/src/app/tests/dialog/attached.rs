@@ -62,7 +62,7 @@ impl Run {
     fn sent(&self, index: usize) -> Vec<String> {
         let dialog = self.app.documents[index].dialog.as_ref().unwrap();
         let rows = dialog.attached_rows().into_iter();
-        rows.map(|row| format!("{} {}{}", row.name, row.says, row.why))
+        rows.map(|row| format!("{} {}{}", row.name, row.says, row.more))
             .collect()
     }
 
@@ -819,10 +819,10 @@ fn files_dragged_into_the_terminal_are_attached() {
     let shown = crate::app::shown(&place);
     assert_eq!(
         rows[0],
-        format!("my notes.txt text, 1 line, 1 KB, in {shown} → as text")
+        format!("my notes.txt text, 1 line, 1 KB → as text (in {shown})")
     );
     let why = "only name, type and size: yoke can only send text in UTF-8";
-    assert_eq!(rows[1], format!("b c.zip zip, 1 KB, in {shown} → {why}"));
+    assert_eq!(rows[1], format!("b c.zip zip, 1 KB → {why} (in {shown})"));
     assert!(rows[2].starts_with("it's text, 1 line,"), "{rows:?}");
     assert_eq!(rows[3], rows[1]);
     // The model gets to know no folder.
@@ -1167,7 +1167,7 @@ fn a_row_says_where_a_link_leads() {
     run.has_read();
     let rows = run.sent(0);
     assert_eq!(rows[0], "in.txt text, 1 line, 1 KB → as text");
-    let leads = "link text, 1 line, 1 KB, leads to …lder-with-a-long-name/real.txt → as text";
+    let leads = "link text, 1 line, 1 KB → as text (leads to …lder-with-a-long-name/real.txt)";
     assert_eq!(rows[1], leads);
 }
 
@@ -1226,6 +1226,30 @@ fn a_reason_takes_no_room_from_the_names() {
     );
     let cut = "b.zip            zip, 1 KB → only name, type and size: yoke can on… ×";
     assert_eq!(rows[1], cut);
+}
+
+#[test]
+fn a_folder_hides_neither_the_name_nor_what_is_sent() {
+    let (mut run, _asked) = dialog();
+    run.open_workspace();
+    let (_folder, place) = outside(&[("my first file.txt", "x"), ("c.zip", "\0")]);
+    run.takes_files(vec![place.join("my first file.txt"), place.join("c.zip")]);
+    run.has_read();
+    let rows = run.attached();
+    let first = "my first file.txt  text, 1 line, 1 KB → as text (in ";
+    assert!(rows[0].starts_with(first), "{rows:?}");
+    let second = "c.zip              zip, 1 KB → only name, type and size";
+    assert!(rows[1].starts_with(second), "{rows:?}");
+}
+
+#[test]
+fn a_paste_ends_an_older_notice() {
+    let (mut run, _asked) = dialog();
+    run.pastes(&"x".repeat(300_000));
+    assert!(run.app.notice.starts_with("not attached"));
+    run.pastes("short");
+    assert_eq!(run.text(), "short");
+    assert_eq!(run.app.notice, "");
 }
 
 #[test]
