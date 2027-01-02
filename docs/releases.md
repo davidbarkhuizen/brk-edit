@@ -4,7 +4,8 @@ Every feature in the [specification](spec.md) works. [The checks](checks.md) say
 
 | Version | Day | |
 |---|---|---|
-| 0.16.0 | 2 January 2027 | Turns [attached PDF and HTML files](models/README.md) into text, if a [tool server](models/tool-servers.md) with the toolbox `pdf` runs and the toolbox is not off. Without one, a model gets only the name, type and size of a PDF, and the source of an HTML file |
+| 0.17.0 | 2 January 2027 | Sends [images](models/README.md) to models that take them: copied in a browser, taken as a screenshot, or as files. yoke writes each one anew, without its metadata. [`image-mb`](models/settings.md#images) limits how much all images of a dialog have together |
+| 0.16.0 | | Turns [attached PDF and HTML files](models/README.md) into text, if a [tool server](models/tool-servers.md) with the toolbox `pdf` runs and the toolbox is not off. Without one, a model gets only the name, type and size of a PDF, and the source of an HTML file |
 | 0.15.0 | | [Attaches files](models/README.md) to a message: dragged into the terminal, copied in another program, or by their path. Long text that you paste is attached too, and no longer fills the box. Dialogs of older versions do not open any more: export them with the old version first |
 | 0.14.0 | | Makes searching easier for models: fewer calls fail, and they are told when a long line is shown only in part |
 | 0.13.1 | | A paste that stalls no longer types its rest, which could send a half message. The question about what tools found counts only that, and after a refusal the model still sees its own errors |
