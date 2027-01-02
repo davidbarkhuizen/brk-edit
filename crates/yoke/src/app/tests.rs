@@ -825,7 +825,11 @@ fn a_paste_that_tmux_knows_better_waits_for_it() {
     let mut run = start(&[("a.txt", "1\r\n2\r\n"), ("b.txt", "")], &["a.txt"]);
     let ask = |run: &mut Run, arrived: &str| {
         run.app.clipboard_asked += 1;
-        run.app.wait = Some(Wait::Original(Instant::now() + PASTE_WAIT, arrived.into()));
+        run.app.wait = Some(Wait::Original(
+            Instant::now() + PASTE_WAIT,
+            arrived.into(),
+            None,
+        ));
     };
     let answer = |run: &mut Run, original: Option<&str>| {
         let reply = ClipboardReply::Original(original.map(str::to_owned));

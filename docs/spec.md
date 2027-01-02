@@ -96,7 +96,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 | EDIT-17 | A command that redraws the whole screen |
 | EDIT-18 | In a window smaller than 80 by 24, the status bar asks the user to enlarge it, until the next key press; it asks again only after the window has been large enough |
 | EDIT-19 | A right-click in the text opens a menu of actions for the text: Cut, Copy, Paste and Select All, as far as they apply |
-| EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in yoke |
+| EDIT-20 | Paste is in that menu if there is text to paste, from the desktop's clipboard or copied in yoke. In the message box of a dialog it is always there, and the menu does not wait for the clipboard |
 | EDIT-21 | A scroll bar on the right of the text shows which part is visible, unless all of it is; dragging its handle or clicking elsewhere on it scrolls, and leaves the cursor where it is. A line in the handle makes it visible without colours. With soft wrap its size is approximate |
 | EDIT-22 | A paste has as many line ends as the text that was copied, also with tmux's paste command where yoke can ask that tmux |
 | EDIT-23 | Text that is copied for other programs has Linux line ends (LF) or Windows line ends (CRLF), as the user chooses. Linux is the default. Pasting it in yoke gives the line ends of the file it goes to |
@@ -105,7 +105,7 @@ A rename breaks hard links and can lose ownership or extended attributes. Where 
 
 [The editor menu specification](archive/spec-editor-menu.md) and [that of line ends and copying](archive/spec-clipboard.md) have the details.
 
-**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command.
+**Clipboard.** Copying always sets the editor's internal clipboard. In a local session it also sets the desktop clipboard, and the copied text stays available after the editor exits where the desktop supports it. Over SSH it sends the text with the OSC 52 terminal sequence. Terminals do not confirm this, and Ptyxis and tmux's default settings ignore it, so the status bar says "copy sent to terminal" without claiming success. The documentation explains the tmux setting. To paste from the desktop over SSH, use the terminal's own paste command. If the desktop does not answer within a second, or has no text, `Ctrl+V` pastes what was last copied in yoke. The message box of a dialog has stricter rules (ATT-15).
 
 Initial highlighting covers Rust, Python, JavaScript, TypeScript, JSON, TOML, YAML, HTML, CSS, shell and Markdown. Other files open as plain text.
 
@@ -298,7 +298,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-6 | The header shows the server, the model, thinking, how much of the context is used, and what is happening. It says `remote` if messages may leave the user's network |
 | LLM-7 | Dialogs are kept in the user's state folder, one file each, named by the time they began. They can be opened again and continued |
 | LLM-8 | **Clear LLM Dialog Logs** deletes them, after asking |
-| LLM-9 | The selection, or the current file, can be attached to a message. Only what the user writes or attaches is sent, unless the user has turned on tools (TOOL-2) in that dialog |
+| LLM-9 | The selection, the current file, or long text that is pasted can be attached to a message. Only what the user writes or attaches is sent, unless the user has turned on tools (TOOL-2) in that dialog |
 | LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
 | LLM-11 | The API key is never shown, logged, or written by yoke |
 | LLM-12 | yoke makes no network request until a dialog needs one |
@@ -317,8 +317,24 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 
 | ID | Requirement |
 |---|---|
+| ATT-1 | Text that is pasted into the message box is attached to the message if it has more than 2,000 characters or 20 lines. Shorter text goes into the box. Pasting anywhere else stays as it is |
+| ATT-2 | Each attachment has a row above the box, with its name, type and size, and what the model will get. The last 4 are shown, and how many more there are. If the dialog has fewer than 12 rows, one line names them all |
+| ATT-3 | The model's server gets nothing of it before the message is sent |
+| ATT-5 | Each attachment can be removed before sending: with a click on its `×`, with `Backspace` at the start of the box, which takes the last one, and with **Remove Attachment…** |
+| ATT-6 | What was attached by pasting can be put into the box as text instead, with **Put Attachment in Message Box**. Undo takes the text out of the box again, and the attachment does not come back |
+| ATT-7 | `Ctrl+V`, the menu and the palette are enough. There is no default shortcut for attachments |
 | ATT-12 | The dialog's file has all that was attached, as it is sent. It can be opened again and continued without the original files |
 | ATT-13 | **Clear LLM Dialog Logs** deletes attachments with their dialogs |
+| ATT-15 | A late answer of the clipboard never pastes something older into the message box, and never goes to the cursor |
+| ATT-16 | The user can see all text that was sent: the row of an attachment in the messages opens |
+
+**Limits.** A message has at most 10 attachments, with at most 256 KB of text together. This counts for every way of attaching. What is over that is not attached, and does not go into the box either. yoke says so.
+
+**Closing.** A dialog with an attachment that was pasted counts as not sent, also if its box is empty: closing its tab and quitting ask first. Files and selections that were attached by command do not count, as they exist elsewhere.
+
+**The share of the context.** Three characters are taken for one token. The row says `about 4%`, or `more than fits` if it and those above it need more than what is left. Without a known size of the context, it says nothing.
+
+**The clipboard of the message box.** `Ctrl+V` waits for the desktop for a second, and holds back what is typed meanwhile. After that there is a row `clipboard → reading …`, and the editor can be used again. What comes then is attached, also if it is short. So is text that comes in time when its box is not in front any more, or a question has come up. After 15 seconds, yoke gives up and says so. Removing the row, or closing the dialog, ends the wait too. While something is being read, `Enter` keeps the message. If the desktop has no text, yoke says `nothing to paste here`. It pastes what was copied in yoke itself only if there is no desktop to ask, as over SSH.
 
 The file has a line for each question, with its attachments. Each has its name, its type, its size, what became of it (`text`, `image` or `name only`), and a note if something is missing. An image has a line of its own after the question. If that line is missing, as after a power cut, the dialog still opens, and the model is told that the image was not kept. yoke does not attach images yet: the form is ready for them.
 
@@ -331,7 +347,7 @@ LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
 | LLM-35 | `> ` stands before the user's text in the message box of a dialog, and not in the messages |
 | LLM-36 | It is not part of the text: it is not selected, copied, exported, kept or sent, and the cursor cannot go there |
 | LLM-37 | The header says right after the server which share of the context the last request and its reply used, in per cent, also while the next reply arrives |
-| LLM-38 | Nothing is guessed. Without a count or a known size there is no percentage |
+| LLM-38 | Nothing is guessed. Without a count or a known size there is no percentage. Only the share of an attachment that is not sent yet is an estimate, and says "about" |
 | LLM-39 | The percentage never says 0%, nor 100% if there is room |
 | LLM-40 | A dialog that no longer fits in the context is refused by the server, and does not lose its beginning without a word |
 | LLM-41 | A completed step is never lost: not by an error, `Esc`, quitting, a crash, or a change of server or model. Whether it changed a file makes no difference |

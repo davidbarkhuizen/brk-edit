@@ -46,6 +46,10 @@ pub enum Action {
     OverwriteExport(PathBuf, Fingerprint, Rope),
     /// For the dialog in front.
     LlmServer(yoke_llm::Kind),
+    /// The one with this number.
+    RemoveAttachment(u64),
+    /// Put what was pasted into the message box as text instead.
+    PutAttachment(u64),
     LlmModel(String),
     LlmThinking(Option<String>),
     LlmTools(Tools),

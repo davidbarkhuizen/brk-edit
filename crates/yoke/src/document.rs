@@ -115,10 +115,15 @@ impl Document {
     }
 
     pub fn modified(&self) -> bool {
-        if self.dialog.is_some() {
-            return self.buffer.rope().len_chars() > 0;
+        if let Some(dialog) = &self.dialog {
+            // What was pasted may be nowhere else.
+            return !self.is_empty() || dialog.has_pasted();
         }
         self.gone || self.saved != Some(self.buffer.contents())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.buffer.rope().len_chars() == 0
     }
 
     /// Whether there is more in it than on disk, or on its way there.

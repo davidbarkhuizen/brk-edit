@@ -36,7 +36,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | EDIT-17 | `redrawing_does_not_ask_the_terminal_anything` | 4 |
 | EDIT-18 | `a_window_that_is_too_small_is_mentioned_once`, `edits_saves_resizes_and_quits` | |
 | EDIT-19 | `a_right_click_in_the_text_offers_what_applies`, `the_text_menu_leaves_out_what_is_not_allowed`, `a_right_click_elsewhere_changes_to_the_other_menu` | 12 |
-| EDIT-20 | `the_text_menu_waits_a_moment_for_the_clipboard` | 12 |
+| EDIT-20 | `the_text_menu_waits_a_moment_for_the_clipboard`, `the_menu_of_the_box_always_has_paste` | 12 |
 | EDIT-21 | `the_scroll_bar_shows_the_place_and_can_be_dragged`, `pressing_the_handle_of_the_text_scrolls_nothing` | |
 | EDIT-22 | `tmux_knows_what_it_has_pasted`, `the_newest_buffer_that_fits_is_taken`, `a_tmux_that_fails_or_hangs_is_given_up`, `tmux_is_asked_only_if_line_ends_may_be_doubled`, `a_paste_that_tmux_knows_better_waits_for_it`, `a_paste_in_tmux_gets_the_line_ends_that_were_copied` | 15 |
 | EDIT-23 | `other_programs_get_one_kind_of_line_end`, `copies_have_the_line_ends_of_the_setting`, `a_command_changes_the_line_ends_of_copies`, `mistakes_are_explained` | 16 |
@@ -94,8 +94,18 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-7 | `a_dialog_is_kept_and_goes_on_where_it_was`, `dialogs_come_back_whole_and_go_on`, `quitting_waits_until_the_reply_is_kept`, `a_dialog_that_cannot_be_kept_says_so` | Tab 8 |
 | LLM-8 | `dialogs_are_cleared_after_asking`, `clearing_leaves_open_dialogs_and_other_files` | |
 | LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question` | Tab 6 |
+| ATT-1 | `long_text_becomes_an_attachment`, `long_is_more_than_the_box_can_show`, `only_the_box_of_a_dialog_attaches`, `a_paste_that_tmux_knows_better_can_be_long`, `what_yoke_copied_keeps_its_pieces` | Tab 22 |
+| ATT-2 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_low_window_has_one_line_for_what_is_attached`, `names_are_cut_first_and_safe_to_show`, `a_row_says_how_much_of_the_context_it_takes` | Tab 22 |
+| ATT-3 | By design: only sending a message uses what is attached | |
+| ATT-5 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_late_answer_without_its_row_is_dropped` | Tab 22 |
+| ATT-6 | `what_was_pasted_can_go_into_the_box_after_all`, `a_refused_question_brings_its_attachments_back` | Tab 22 |
+| ATT-7 | `the_menu_of_the_box_always_has_paste`, `names_and_default_keys_are_unique` | |
 | ATT-12 | `every_kind_of_attachment_comes_back`, `an_image_that_is_missing_was_not_kept`, `the_model_hears_what_it_does_not_get` | |
 | ATT-13 | `dialogs_of_other_versions_are_not_listed_but_cleared`, `clearing_leaves_open_dialogs_and_other_files` | |
+| ATT-15 | `nothing_older_is_pasted`, `a_desktop_without_text_is_not_one_that_fails`, `a_clipboard_in_time_pastes_at_the_cursor`, `a_slow_clipboard_gets_a_row`, `a_silent_clipboard_is_given_up`, `late_text_finds_its_own_dialog`, `two_slow_pastes_both_arrive`, `a_late_answer_without_its_row_is_dropped`, `a_question_that_comes_up_does_not_get_the_text`, `text_for_a_tab_that_is_not_in_front_gets_a_row` | Tab 23 |
+| ATT-16 | `the_messages_show_the_text_that_was_sent` | Tab 22 |
+| Closing with attachments | `what_was_pasted_is_not_closed_without_asking` | |
+| Limits of attachments | `the_limits_are_for_all_of_a_message`, `every_way_in_has_the_same_limits` | |
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
@@ -122,7 +132,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-35 | `the_users_text_has_a_mark`, `the_messages_have_no_mark`, `a_message_is_beside_its_mark` | |
 | LLM-36 | `the_mark_is_never_copied`, `a_message_is_beside_its_mark` | |
 | LLM-37 | `the_share_of_the_context_is_after_the_server` | |
-| LLM-38 | `without_a_count_there_is_no_percentage`, `a_size_that_is_known_late_counts_from_then_on`, `a_loaded_model_has_a_size` | |
+| LLM-38 | `a_row_says_how_much_of_the_context_it_takes`, `without_a_count_there_is_no_percentage`, `a_size_that_is_known_late_counts_from_then_on`, `a_loaded_model_has_a_size` | |
 | LLM-39 | `the_percentage_is_never_too_good` | |
 | LLM-40 | `the_whole_dialog_is_sent_as_each_server_wants_it` | |
 | LLM-41, LLM-45 | `a_question_with_tools_can_be_stopped_anywhere`, `enter_goes_on_in_the_same_round`, `another_message_takes_the_steps_along_with_a_note`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `the_terminal_keeps_the_steps_of_a_stopped_question`, `a_model_in_the_terminal_hears_of_a_question_that_was_stopped`, `tools_are_off_while_the_settings_have_a_mistake` | |
@@ -377,6 +387,8 @@ The tab, for both servers:
 19. Export a dialog with tools in all four ways. Look at the Markdown with `Alt+P` and on GitHub, with a made-up dialog. Look at the HTML in Firefox and Chromium: narrow and wide, light and dark, folded and open, and with the network panel open, which stays empty except for the file.
 20. With web-tool-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
 21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. Then the text is in the other file, and the old file is in the trash of the desktop.
+22. Paste 30 lines into the box, with `Ctrl+V` and with the terminal's own paste command. Each is a row. Remove one with its `×`, put the other into the box with the menu of the right button, and undo that. Paste again, send it, and open its row in the messages.
+23. Copy a picture, and press `Ctrl+V` in the box: yoke says `nothing to paste here`, also if text was copied in yoke before. Over SSH, `Ctrl+V` pastes what was copied in yoke.
 
 ### Results on 29 December 2026
 

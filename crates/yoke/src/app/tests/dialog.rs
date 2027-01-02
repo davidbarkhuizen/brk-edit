@@ -1,5 +1,6 @@
 //! Dialogs with a server inside the test.
 
+mod attached;
 mod export;
 mod messages;
 mod steps;
@@ -811,7 +812,7 @@ fn files_and_selections_are_attached() {
     let first = next(&asked);
     let sent = r#""a.txt, lines 1-2:\n```\none\ntwo\n```\n\nwhy?""#;
     assert!(first.body.contains(sent), "{}", first.body);
-    let screen = run.shows("[attached: a.txt, lines 1-2 (1 KB)]");
+    let screen = run.shows("▸ attached: a.txt, lines 1-2 (1 KB)");
     assert!(screen[7].starts_with("────"), "{screen:#?}");
     // It comes back with its question.
     run.press("esc");

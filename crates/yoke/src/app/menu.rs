@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use yoke_core::Selection;
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
-use super::{App, Focus, Wait};
+use super::{App, Dialog, Focus, Wait};
 use crate::command::Command;
 use crate::prompt::{Action, Menu, MenuItem, Prompt};
 
@@ -61,7 +61,10 @@ impl App {
         if !selections.iter().any(|s| s.range().contains(&at)) {
             document.buffer.set_selections(vec![Selection::at(at)]);
         }
-        if self.document().lossy || !self.ask_clipboard() {
+        if self.document().dialog.is_some() {
+            // Pasting there says so if there is nothing, or if it takes long.
+            self.open_text_menu((x, y), Answer::Late);
+        } else if self.document().lossy || !self.ask_clipboard() {
             self.open_text_menu((x, y), Answer::Text(None));
         } else {
             self.wait = Some(Wait::Menu(Instant::now() + MENU_WAIT, (x, y)));
@@ -102,11 +105,22 @@ impl App {
         let may_edit = !document.lossy;
         let selected = document.buffer.selections().iter().any(|s| !s.is_empty());
         let empty = document.buffer.rope().len_bytes() == 0;
+        let dialog = document.dialog.as_deref();
         let items = [
             ("Cut", Command::Cut, selected && may_edit),
             ("Copy", Command::Copy, selected),
             ("Paste", Command::Paste, can_paste && may_edit),
             ("Select All", Command::SelectAll, !empty),
+            (
+                Command::RemoveAttachment.title(),
+                Command::RemoveAttachment,
+                dialog.is_some_and(Dialog::has_attached),
+            ),
+            (
+                Command::PutAttachment.title(),
+                Command::PutAttachment,
+                dialog.is_some_and(Dialog::has_pasted),
+            ),
         ];
         self.show_commands(at, &items);
         self.release();

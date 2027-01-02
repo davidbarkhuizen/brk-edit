@@ -1,0 +1,611 @@
+//! What goes with the next message of a dialog: the rows above the box, the
+//! ways into them, and the clipboard for the box.
+
+use std::slice;
+use std::time::{Duration, Instant};
+
+use yoke_core::{Selection, join, with_line_ends};
+use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use yoke_tui::{Taken, printable};
+
+use super::Dialog;
+use crate::app::{App, Focus, PASTE_WAIT, Wait};
+use crate::dialogs::{Attachment, Content};
+use crate::disk::Id;
+use crate::prompt::{Action, Item, List, Prompt};
+use crate::tools;
+use crate::words::{count, label, size};
+
+/// A paste with more characters or lines than this becomes an attachment.
+const LONG: usize = 2_000;
+const HIGH: usize = 20;
+
+/// The most attachments of a message.
+const MOST: usize = 10;
+
+/// The most text in them together, in bytes.
+const LARGEST: usize = 256_000;
+
+/// The most rows, without the one that says how many more there are.
+pub const ROWS: usize = 4;
+
+/// How long the desktop's clipboard may take once it has a row.
+const SLOW: Duration = Duration::from_secs(14);
+
+const PASTED: &str = "pasted text";
+const CLIPBOARD: &str = "clipboard";
+const NO_ANSWER: &str = "the clipboard does not answer";
+const NOTHING: &str = "nothing to paste here";
+
+/// Something that goes with the next message.
+pub struct Pending {
+    /// Of the row, and of the question to the clipboard that it waits for. No
+    /// two in yoke are the same, so a late answer finds its row, or none.
+    number: u64,
+    /// What goes into the box instead. None if it was not pasted.
+    origin: Option<String>,
+    state: State,
+}
+
+enum State {
+    /// It is given up then.
+    Reading {
+        name: String,
+        until: Instant,
+    },
+    Ready(Attachment),
+}
+
+/// How one of them is shown, safe to show.
+pub struct AttachedRow {
+    pub number: u64,
+    pub name: String,
+    /// What it is, and what the model gets.
+    pub says: String,
+}
+
+impl Pending {
+    fn ready(number: u64, origin: Option<String>, attachment: Attachment) -> Self {
+        Self {
+            number,
+            origin,
+            state: State::Ready(attachment),
+        }
+    }
+
+    /// One that comes back with its question.
+    pub fn again(number: u64, attachment: Attachment) -> Self {
+        let origin = match &attachment.content {
+            Content::Text(text) if is_pasted(&attachment.name) => Some(text.clone()),
+            _ => None,
+        };
+        Self::ready(number, origin, attachment)
+    }
+
+    /// None if it is still being read.
+    pub fn attachment(self) -> Option<Attachment> {
+        match self.state {
+            State::Ready(attachment) => Some(attachment),
+            State::Reading { .. } => None,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match &self.state {
+            State::Reading { name, .. } => name,
+            State::Ready(attachment) => &attachment.name,
+        }
+    }
+
+    /// The text that the model gets.
+    fn text(&self) -> &str {
+        match &self.state {
+            State::Ready(Attachment {
+                content: Content::Text(text),
+                ..
+            }) => text,
+            _ => "",
+        }
+    }
+
+    fn until(&self) -> Option<Instant> {
+        match self.state {
+            State::Reading { until, .. } => Some(until),
+            State::Ready(_) => None,
+        }
+    }
+}
+
+/// Whether more can go with a message, or why not. Every way in asks this.
+fn room(waiting: &[Pending], new: &[Pending], name: &str) -> Result<(), String> {
+    if waiting.len() + new.len() > MOST {
+        return Err(format!("not attached: {MOST} are the most for a message"));
+    }
+    let bytes = |all: &[Pending]| all.iter().map(|p| p.text().len()).sum::<usize>();
+    let (before, more) = (bytes(waiting), bytes(new));
+    let most = size(LARGEST as u64);
+    if more > LARGEST {
+        Err(format!("not attached: {name} is over {most}"))
+    } else if before + more > LARGEST {
+        let all = "with what is attached already";
+        Err(format!("not attached: {name} is over {most} {all}"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether a paste is too long for the box. A line end at the very end begins
+/// no new line.
+fn is_long(text: &str) -> bool {
+    let text = with_line_ends(text, false).replace('\r', "\n");
+    text.chars().count() > LONG || text.lines().count() > HIGH
+}
+
+/// The name of a pasted text, and of the next ones.
+fn pasted_name(number: usize) -> String {
+    match number {
+        1 => PASTED.into(),
+        _ => format!("{PASTED} {number}"),
+    }
+}
+
+fn is_pasted(name: &str) -> bool {
+    let rest = name.strip_prefix(PASTED);
+    let is_number = |rest: &str| {
+        rest.strip_prefix(' ')
+            .is_some_and(|n| n.parse::<u8>().is_ok())
+    };
+    rest.is_some_and(|rest| rest.is_empty() || is_number(rest))
+}
+
+impl Dialog {
+    /// A row for each attachment of the next message.
+    pub fn attached_rows(&self) -> Vec<AttachedRow> {
+        let context = self.context();
+        let used = self.usage().map_or(0, tools::used);
+        let mut all = 0;
+        let row = |pending: &Pending| {
+            let says = match &pending.state {
+                State::Reading { .. } => "→ reading …".into(),
+                State::Ready(attachment) => {
+                    let what = printable(&attachment.what);
+                    let size = size(attachment.bytes);
+                    match &attachment.content {
+                        Content::Text(text) => {
+                            let lines = count(text.lines().count(), "line", "lines");
+                            // The same estimate as for what tools find.
+                            let tokens = text.chars().count() as u64 / 3;
+                            all += tokens;
+                            let share = match context {
+                                // Those above it are sent too.
+                                Some(size) if all > size.saturating_sub(used) => {
+                                    ", more than fits".into()
+                                }
+                                Some(size) => {
+                                    let percent = tokens * 100 / size.max(1);
+                                    format!(", about {}%", percent.max(1))
+                                }
+                                None => String::new(),
+                            };
+                            format!("{what}, {lines}, {size} → as text{share}")
+                        }
+                        Content::Image(_) | Content::Nothing => {
+                            format!("{what}, {size} → only name, type and size")
+                        }
+                    }
+                }
+            };
+            AttachedRow {
+                number: pending.number,
+                name: printable(pending.name()),
+                says,
+            }
+        };
+        self.attached.iter().map(row).collect()
+    }
+
+    /// The same in one line, if there is no room for rows, or nothing.
+    pub fn attached_line(&self) -> String {
+        let label = |pending: &Pending| match &pending.state {
+            State::Reading { name, .. } => format!("{} (reading …)", printable(name)),
+            State::Ready(attachment) => label(attachment),
+        };
+        let labels: Vec<_> = self.attached.iter().map(label).collect();
+        if labels.is_empty() {
+            return String::new();
+        }
+        format!("─ attached: {} ", labels.join("; "))
+    }
+
+    /// The name of what is still being read, safe to show.
+    pub(super) fn is_reading(&self) -> Option<String> {
+        let mut reading = self.attached.iter().filter(|p| p.until().is_some());
+        reading.next().map(|pending| printable(pending.name()))
+    }
+
+    /// When to give up what is being read.
+    pub fn reading_until(&self) -> Option<Instant> {
+        self.attached.iter().filter_map(Pending::until).min()
+    }
+
+    pub fn has_attached(&self) -> bool {
+        !self.attached.is_empty()
+    }
+
+    /// Whether something attached can go into the box instead.
+    pub fn has_pasted(&self) -> bool {
+        self.attached.iter().any(|p| p.origin.is_some())
+    }
+
+    fn place(&self, number: u64) -> Option<usize> {
+        self.attached.iter().position(|p| p.number == number)
+    }
+}
+
+impl App {
+    // ---- pasting into the message box ----
+
+    /// The dialog whose message box is in front, without a prompt. Its messages
+    /// give way to the box.
+    pub(in crate::app) fn message_box(&mut self) -> Option<Id> {
+        if self.prompt.is_some() {
+            return None;
+        }
+        self.leave_messages();
+        let in_text = self.focus == Focus::Editor;
+        let document = self.document();
+        (in_text && document.dialog.is_some()).then_some(document.id)
+    }
+
+    /// Asks the desktop's clipboard for the message box. What is typed
+    /// meanwhile is held back for a moment.
+    pub(in crate::app) fn start_take(&mut self, id: Id) {
+        self.last_id += 1;
+        let number = self.last_id;
+        self.wait = Some(Wait::Take(number, id, Instant::now() + PASTE_WAIT));
+        if !self.clipboard.take(number) {
+            self.taken(number, Taken::Unreachable { remote: false });
+        }
+    }
+
+    /// The desktop's clipboard has answered the question with this number.
+    pub(in crate::app) fn taken(&mut self, number: u64, taken: Taken) {
+        let result = self.take(number, taken);
+        self.say_if_refused(result);
+    }
+
+    /// Says why a paste went nowhere. Keys that were held back come first, as
+    /// they would take the notice away.
+    fn say_if_refused(&mut self, result: Result<(), String>) {
+        if let Err(why) = result {
+            self.release();
+            self.notice = why;
+        }
+    }
+
+    fn take(&mut self, number: u64, taken: Taken) -> Result<(), String> {
+        // The place of its row, if it is late.
+        let (id, late) = match self.wait {
+            Some(Wait::Take(asked, id, _)) if asked == number => {
+                self.wait = None;
+                (id, None)
+            }
+            _ => match self.remove_row(number) {
+                Some((id, place)) => (id, Some(place)),
+                // The row was removed, or its dialog was closed.
+                None => return Ok(()),
+            },
+        };
+        let pieces = match taken {
+            Taken::Text(text) => self.clipboard.paste(Some(text)),
+            Taken::Nothing => return Err(NOTHING.into()),
+            Taken::Failed => return Err(NO_ANSWER.into()),
+            Taken::Unreachable { remote } => {
+                let own = self.clipboard.paste(None);
+                if own.iter().all(String::is_empty) {
+                    return Err(match remote {
+                        true => "over SSH, only text and files of this machine".into(),
+                        false => NOTHING.into(),
+                    });
+                }
+                own
+            }
+        };
+        match late {
+            None => self.take_in_time(id, &pieces),
+            Some(place) => self.attach_text(id, number, place, &pieces),
+        }
+    }
+
+    /// Takes text that was pasted for the box of this dialog and came in time.
+    /// It only goes to the cursor if that box is still in front.
+    pub(in crate::app) fn take_text(&mut self, id: Id, pieces: &[String]) {
+        let result = self.take_in_time(id, pieces);
+        self.say_if_refused(result);
+    }
+
+    fn take_in_time(&mut self, id: Id, pieces: &[String]) -> Result<(), String> {
+        if self.message_box() == Some(id) && !is_long(&join(pieces, "\n")) {
+            self.insert_pieces(pieces);
+            return Ok(());
+        }
+        self.last_id += 1;
+        self.attach_text(id, self.last_id, usize::MAX, pieces)
+    }
+
+    /// Attaches pasted text, as the row with this number and at this place.
+    fn attach_text(
+        &mut self,
+        id: Id,
+        number: u64,
+        place: usize,
+        pieces: &[String],
+    ) -> Result<(), String> {
+        let Some(dialog) = self.dialog(id) else {
+            return Ok(());
+        };
+        let text = with_line_ends(&join(pieces, "\n"), false);
+        let is_free = |name: &String| dialog.attached.iter().all(|p| p.name() != name);
+        // One of them is free, as there is one more than there are rows.
+        let mut names = (1..=dialog.attached.len() + 1).map(pasted_name);
+        let name = names.find(is_free).unwrap_or_default();
+        let new = Pending::ready(number, Some(text.clone()), Attachment::text(name, text));
+        room(&dialog.attached, slice::from_ref(&new), "the pasted text")?;
+        let place = place.min(dialog.attached.len());
+        dialog.attached.insert(place, new);
+        Ok(())
+    }
+
+    /// Lets the user go on without a clipboard that is slow, and gives up one
+    /// that is silent.
+    pub(in crate::app) fn end_slow_reading(&mut self, now: Instant) {
+        if let Some(Wait::Take(number, id, until)) = self.wait
+            && until <= now
+        {
+            self.wait = None;
+            let row = Pending {
+                number,
+                origin: None,
+                state: State::Reading {
+                    name: CLIPBOARD.into(),
+                    until: until + SLOW,
+                },
+            };
+            let mut result = Ok(());
+            if let Some(dialog) = self.dialog(id) {
+                result = room(&dialog.attached, slice::from_ref(&row), CLIPBOARD);
+                if result.is_ok() {
+                    dialog.attached.push(row);
+                }
+            }
+            // After its row is there, as `Enter` has to wait for that.
+            self.release();
+            self.say_if_refused(result);
+        }
+        for document in &mut self.documents {
+            let Some(dialog) = &mut document.dialog else {
+                continue;
+            };
+            let before = dialog.attached.len();
+            let is_over = |pending: &Pending| pending.until().is_some_and(|until| until <= now);
+            dialog.attached.retain(|pending| !is_over(pending));
+            if dialog.attached.len() < before {
+                self.notice = NO_ANSWER.into();
+            }
+        }
+    }
+
+    // ---- attaching and removing ----
+
+    /// Attaches the selections of a file, or all of it, to a dialog. One of
+    /// the two is in front, and the other was so last.
+    pub(in crate::app) fn attach(&mut self) {
+        let in_dialog = self.document().dialog.is_some();
+        let index = |id: Option<Id>| id.and_then(|id| self.index(id));
+        let (file, dialog) = if in_dialog {
+            (index(self.last_file), Some(self.current))
+        } else {
+            (Some(self.current), index(self.last_dialog))
+        };
+        let Some(file) = file else {
+            self.notice = "there is no tab to attach from".into();
+            return;
+        };
+        let attachments = self.attachments(file);
+        let name = self.documents[file].name();
+        if attachments.iter().all(|a| a.bytes == 0) {
+            self.notice = format!("not attached: {name} is empty");
+            return;
+        }
+        let new: Vec<_> = attachments
+            .into_iter()
+            .map(|attachment| {
+                self.last_id += 1;
+                Pending::ready(self.last_id, None, attachment)
+            })
+            .collect();
+        let waiting = dialog.and_then(|index| self.documents[index].dialog.as_ref());
+        let waiting = waiting.map_or(&[][..], |dialog| &dialog.attached);
+        if let Err(why) = room(waiting, &new, &name) {
+            self.notice = why;
+            return;
+        }
+        if !in_dialog {
+            match dialog {
+                Some(index) => self.show(index),
+                None => self.new_dialog(),
+            }
+        }
+        self.focus = Focus::Editor;
+        if let Some(dialog) = &mut self.document().dialog {
+            dialog.attached.extend(new);
+        }
+    }
+
+    fn attachments(&self, index: usize) -> Vec<Attachment> {
+        let document = &self.documents[index];
+        // Where it is outside the workspace is nobody's business.
+        let name = match &document.path {
+            Some(path) => match path.strip_prefix(self.workspace_folder()) {
+                Ok(path) => path.to_string_lossy().into_owned(),
+                Err(_) => document.name(),
+            },
+            None => document.name(),
+        };
+        let rope = document.buffer.rope();
+        let selected = document.buffer.selections().iter().map(|s| s.range());
+        let selected: Vec<_> = selected.filter(|range| !range.is_empty()).collect();
+        if selected.is_empty() {
+            return vec![Attachment::text(name, rope.to_string())];
+        }
+        let part = |range: std::ops::Range<usize>| {
+            let first = rope.char_to_line(range.start) + 1;
+            let last = rope.char_to_line(range.end - 1) + 1;
+            let lines = if first == last {
+                format!("line {first}")
+            } else {
+                format!("lines {first}-{last}")
+            };
+            Attachment::text(format!("{name}, {lines}"), rope.slice(range).to_string())
+        };
+        selected.into_iter().map(part).collect()
+    }
+
+    /// Removes the last attachment, if the cursor is where there is nothing
+    /// else to delete.
+    pub(in crate::app) fn detach(&mut self) -> bool {
+        let document = self.document();
+        let at_start = document.buffer.selections() == [Selection::at(0)];
+        let dialog = document.dialog.as_mut().filter(|_| at_start);
+        dialog.is_some_and(|dialog| dialog.attached.pop().is_some())
+    }
+
+    /// Lets the user choose which attachment to remove, or to put into the box
+    /// as text. There is no question about a single one.
+    pub(in crate::app) fn choose_attachment(&mut self, into_box: bool) {
+        let Some(dialog) = self.need_dialog() else {
+            return;
+        };
+        let rows = dialog.attached_rows().into_iter().zip(&dialog.attached);
+        let rows = rows.filter(|(_, pending)| !into_box || pending.origin.is_some());
+        let item = |(row, _): (AttachedRow, _)| Item {
+            title: row.name,
+            note: row.says,
+            action: if into_box {
+                Action::PutAttachment(row.number)
+            } else {
+                Action::RemoveAttachment(row.number)
+            },
+        };
+        // The newest first.
+        let mut items: Vec<_> = rows.rev().map(item).collect();
+        match items.len() {
+            0 if into_box && dialog.has_attached() => {
+                self.notice = "nothing that was pasted is attached".into();
+            }
+            0 => self.notice = "nothing is attached".into(),
+            1 => self.act(items.remove(0).action),
+            _ => {
+                let label = if into_box { "Put in box" } else { "Remove" };
+                self.prompt = Some(Prompt::List(List::new(label, items)));
+            }
+        }
+    }
+
+    /// Also ends the wait for it. Returns where it was.
+    pub(in crate::app) fn remove_row(&mut self, number: u64) -> Option<(Id, usize)> {
+        self.documents.iter_mut().find_map(|document| {
+            let dialog = document.dialog.as_mut()?;
+            let place = dialog.place(number)?;
+            dialog.attached.remove(place);
+            Some((document.id, place))
+        })
+    }
+
+    /// Puts what was pasted into the box after all. Undo takes it out again.
+    pub(in crate::app) fn put_in_box(&mut self, number: u64) {
+        let document = self.document();
+        let Some(dialog) = &mut document.dialog else {
+            return;
+        };
+        if let Some(place) = dialog.place(number)
+            && let Some(text) = dialog.attached.remove(place).origin
+        {
+            document.buffer.paste(&[text], "\n");
+            document.follow = true;
+            self.focus = Focus::Editor;
+        }
+    }
+
+    /// A click on the cross of a row. Nothing else may get it.
+    pub(in crate::app) fn click_on_cross(&mut self, mouse: MouseEvent) -> bool {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+            return false;
+        }
+        let at = (mouse.column, mouse.row).into();
+        let mut crosses = self.places.crosses.iter();
+        let Some(&(_, number)) = crosses.find(|(place, _)| place.contains(at)) else {
+            return false;
+        };
+        self.remove_row(number);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_is_more_than_the_box_can_show() {
+        for end in ["\n", "\r", "\r\n"] {
+            let lines = |count| format!("x{end}").repeat(count);
+            assert!(!is_long(&lines(20)), "{end:?}");
+            assert!(!is_long(&format!("{}x", lines(19))), "{end:?}");
+            assert!(is_long(&format!("{}x", lines(20))), "{end:?}");
+            assert!(is_long(&lines(21)), "{end:?}");
+            // A line end is one character.
+            let text = format!("{}{end}", "é".repeat(1_999));
+            assert!(!is_long(&text), "{end:?}");
+            assert!(is_long(&format!("é{text}")), "{end:?}");
+        }
+    }
+
+    #[test]
+    fn only_names_that_yoke_gives_are_of_pasted_text() {
+        for (name, expected) in [
+            ("pasted text", true),
+            ("pasted text 12", true),
+            ("pasted text, line 2", false),
+            ("pasted text.md", false),
+            ("a pasted text", false),
+        ] {
+            assert_eq!(is_pasted(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_limits_are_for_all_of_a_message() {
+        let texts = |sizes: &[usize]| {
+            let text = |size: &usize| Attachment::text("a".into(), "é".repeat(size / 2));
+            let all = sizes.iter().map(text);
+            all.map(|a| Pending::again(0, a)).collect::<Vec<_>>()
+        };
+        let ask = |waiting: &[usize], new: &[usize]| room(&texts(waiting), &texts(new), "a.txt");
+        assert_eq!(ask(&[200_000, 50_000], &[6_000]), Ok(()));
+        let why = ask(&[200_000, 50_000], &[6_002]).unwrap_err();
+        assert!(why.ends_with("a.txt is over 256 KB with what is attached already"));
+        let why = ask(&[], &[256_002]).unwrap_err();
+        assert_eq!(why, "not attached: a.txt is over 256 KB");
+        assert_eq!(ask(&[2; 9], &[2]), Ok(()));
+        let why = ask(&[2; 9], &[2, 2]).unwrap_err();
+        assert_eq!(why, "not attached: 10 are the most for a message");
+        // What counts is the text, and not the size of the file.
+        let mut large = texts(&[2]);
+        let State::Ready(attachment) = &mut large[0].state else {
+            unreachable!()
+        };
+        attachment.bytes = 50_000_000;
+        assert_eq!(room(&large, &texts(&[2]), ""), Ok(()));
+    }
+}

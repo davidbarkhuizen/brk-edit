@@ -13,7 +13,9 @@ use yoke_tui::ratatui::style::Modifier;
 use yoke_workspace::LineMatch;
 use yoke_workspace::tree::Kind;
 
-use crate::app::{Dialog, Edges, Focus, Page, Results, Row, Side, Tree, below, tree_moves};
+use crate::app::{
+    AttachedRow, Dialog, Edges, Focus, Page, ROWS, Results, Row, Side, Tree, below, tree_moves,
+};
 use crate::document::Document;
 use crate::prompt::{FindBar, Menu, Prompt};
 
@@ -57,6 +59,8 @@ pub struct Places {
     pub edge: Option<Rect>,
     /// The mark that says there are more messages below.
     pub more: Option<Rect>,
+    /// The crosses that remove an attachment, and the numbers of those.
+    pub crosses: Vec<(Rect, u64)>,
     /// The handle of the scroll bar.
     pub handle: Option<Rect>,
     pub results: Rect,
@@ -142,10 +146,14 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     places.text = text;
     let focused = scene.focus == Focus::Preview;
     let mut between = Rect::default();
+    let mut has_rows = false;
     let (source, beside) = if let Some(dialog) = &document.dialog {
         let limit = Dialog::most_rows(text);
         let rows = (document.view).rows_needed(&document.buffer, text.width, limit);
-        let [header, messages, line, message] = Dialog::places(text, rows);
+        let attached = dialog.attached_rows();
+        let [header, messages, line, below, message] = Dialog::places(text, rows, attached.len());
+        places.crosses = draw_attached(screen, below, &attached, theme);
+        has_rows = !below.is_empty();
         if !header.is_empty() {
             let mut rest = header;
             if let Some(text) = dialog.mark() {
@@ -232,7 +240,11 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
         dialog.follow();
         if !between.is_empty() {
             let style = if focused { theme.text } else { theme.dim };
-            places.more = draw_line(screen, between, dialog, style, theme);
+            let says = match has_rows {
+                true => "─ attached ".into(),
+                false => dialog.attached_line(),
+            };
+            places.more = draw_line(screen, between, dialog, &says, style, theme);
         }
         draw_bar(screen, &dialog.page, theme);
         link = draw_page(screen, &dialog.page, focused, theme);
@@ -287,12 +299,13 @@ pub fn draw(frame: &mut Frame, scene: Scene) -> Places {
     places
 }
 
-/// The line between the messages and the box. Returns the place of the mark that
-/// says there is more below, if it is there.
+/// The line between the messages and the box, or the rows above it. Returns the
+/// place of the mark that says there is more below, if it is there.
 fn draw_line(
     screen: &mut Screen,
     line: Rect,
     dialog: &Dialog,
+    says: &str,
     style: Style,
     theme: &Theme,
 ) -> Option<Rect> {
@@ -309,9 +322,74 @@ fn draw_line(
         ..line
     };
     let rest = (line.width - width).into();
-    screen.set_stringn(line.x, line.y, dialog.attached(), rest, style);
+    screen.set_stringn(line.x, line.y, says, rest, style);
     screen.set_stringn(more.x, more.y, MORE, width.into(), theme.text);
     (width > 0).then_some(more)
+}
+
+/// What goes with the next message. Returns the places of the crosses.
+fn draw_attached(
+    screen: &mut Screen,
+    area: Rect,
+    rows: &[AttachedRow],
+    theme: &Theme,
+) -> Vec<(Rect, u64)> {
+    /// A name keeps this much if there is no room for all.
+    const NAME: usize = 8;
+    let mut crosses = Vec::new();
+    if area.is_empty() {
+        return crosses;
+    }
+    // The last ones are shown, as Backspace removes the last one.
+    let hidden = rows.len().saturating_sub(ROWS);
+    let mut y = area.y;
+    if hidden > 0 {
+        let text = format!(" and {hidden} more");
+        fill(screen, line_at(area, y), &text, theme.text);
+        y += 1;
+    }
+    let shown = &rows[hidden..];
+    let widest = |width: fn(&AttachedRow) -> usize| shown.iter().map(width).max().unwrap_or(0);
+    // Without a blank at the start, two between the texts, and the cross with
+    // a blank before it.
+    let room = usize::from(area.width).saturating_sub(5);
+    let names = room.saturating_sub(widest(|row| row.says.width()));
+    let names = names.max(NAME).min(widest(|row| row.name.width()));
+    for (row, y) in shown.iter().zip(y..area.bottom()) {
+        let name = shortened(&row.name, names);
+        let gap = " ".repeat(names - name.width() + 2);
+        let says = shortened(&row.says, room.saturating_sub(names));
+        let line = line_at(area, y);
+        fill(screen, line, "", theme.text);
+        let text = Rect {
+            width: line.width.saturating_sub(2),
+            ..line
+        };
+        fill(screen, text, &format!(" {name}{gap}{says}"), theme.text);
+        let cross = Rect {
+            x: line.right() - 1,
+            width: 1,
+            ..line
+        };
+        fill(screen, cross, "×", theme.text);
+        crosses.push((cross, row.number));
+    }
+    crosses
+}
+
+/// The beginning of a text, if there is no room for all of it.
+fn shortened(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.into();
+    }
+    let mut short = String::new();
+    for c in text.chars() {
+        if short.width() + c.width().unwrap_or(0) >= width {
+            break;
+        }
+        short.push(c);
+    }
+    short + if width > 0 { "…" } else { "" }
 }
 
 fn draw_bar(screen: &mut Screen, page: &Page, theme: &Theme) {
