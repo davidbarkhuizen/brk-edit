@@ -656,7 +656,7 @@ fn an_error_about_what_is_in_a_file_is_not_sent_without_asking() {
 
 /// Otherwise the model could make the same changes again.
 #[test]
-fn a_question_that_changed_files_is_sent_even_if_it_was_stopped() {
+fn a_question_with_steps_is_sent_even_if_it_was_stopped() {
     let (mut run, asked) = workspace("tools = 'on'");
     let folder = run.path("state/dialogs");
     fs::create_dir_all(&folder).unwrap();
@@ -668,9 +668,9 @@ fn a_question_that_changed_files_is_sent_even_if_it_was_stopped() {
                         "failed": false, "why": null }],
         });
         let mut lines = vec![
-            json!({ "yoke_dialog": 3, "workspace": place }),
+            json!({ "yoke_dialog": 4, "workspace": place }),
             json!({ "from": "user", "server": "ollama", "model": "small", "tools": "on",
-                    "text": "change it" }),
+                    "system": "be kind", "text": "change it" }),
             step,
         ];
         lines.extend(end.iter().cloned());
@@ -680,38 +680,24 @@ fn a_question_that_changed_files_is_sent_even_if_it_was_stopped() {
         file
     };
     let ended = |end: &str| json!({ "from": "model", "text": "part", "thinking": "", "end": end });
-    let changed = "its changes were made, and it is part of what is sent next]";
     let files = [
-        (write("a.jsonl", "edit_file", &[ended("stopped")]), true),
-        (write("b.jsonl", "edit_file", &[ended("failed")]), true),
+        write("a.jsonl", "edit_file", &[ended("stopped")]),
+        write("b.jsonl", "edit_file", &[ended("failed")]),
         // The editor crashed.
-        (write("c.jsonl", "edit_file", &[]), true),
-        (write("d.jsonl", "read_file", &[ended("stopped")]), false),
+        write("c.jsonl", "edit_file", &[]),
+        write("d.jsonl", "read_file", &[ended("stopped")]),
     ];
-    for (file, sent) in files {
+    for file in files {
         run.app.open_dialog(file);
         run.until("opened", |app| app.wait.is_none());
         run.header("small");
-        let screen = run.shows(if sent {
-            "its changes were made"
-        } else {
-            "not part of"
-        });
-        assert_eq!(
-            screen.concat().contains(changed.split(',').next().unwrap()),
-            sent
-        );
+        run.shows("1 step is kept");
         run.send("next");
         let body = run.next(&asked).json();
         let messages = body["messages"].as_array().unwrap().iter();
         let roles: Vec<_> = messages.map(|m| m["role"].as_str().unwrap()).collect();
         // Not the part of a reply that came.
-        let expected: &[_] = if sent {
-            &["user", "assistant", "tool", "user"]
-        } else {
-            &["user"]
-        };
-        assert_eq!(roles, expected);
+        assert_eq!(roles, ["user", "assistant", "tool", "user"]);
         run.press("esc");
         run.quiet();
     }

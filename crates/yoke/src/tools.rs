@@ -397,7 +397,7 @@ impl Outcome {
 
     /// It has text from outside, which could imitate yoke.
     pub fn is_by_stranger(&self) -> bool {
-        self.result.contains(servers::STRANGER) || self.result.starts_with(servers::OLD_ANSWER)
+        self.result.contains(servers::STRANGER)
     }
 
     /// What the model gets for its call, perhaps with a note from yoke.

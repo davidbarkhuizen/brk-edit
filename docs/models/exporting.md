@@ -28,3 +28,5 @@ Before you pass an export on:
 ## Dialogs from before
 
 Dialogs are kept as you go, in `~/.local/state/yoke/dialogs/`, readable only by you. They include what tools read from your files. **Open LLM Dialog** in the palette lists them, those of the current workspace first. A dialog goes on with the server and model that it had, but tools that were `on` ask again. **Clear LLM Dialog Logs** deletes them all, after asking, except those that are open.
+
+Dialogs whose files have the form of an older yoke are not listed, and cannot be opened. Their files stay until you clear them.

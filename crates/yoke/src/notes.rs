@@ -140,12 +140,11 @@ mod tests {
         let outcome = |result: &str| Outcome::again(&call, result.into(), false, None);
         let own = outcome("1: a\n");
         let page = outcome(&format!("[from x]\n{}text", servers::STRANGER));
-        let answer = outcome(&format!("{}x", servers::OLD_ANSWER));
         for (outcomes, expected) in [
             (vec![&own, &own], 1),
-            (vec![&own, &page, &answer], 0),
-            (vec![&page, &own, &answer], 1),
-            (vec![&page, &answer], 1),
+            (vec![&own, &page], 0),
+            (vec![&page, &own, &page], 1),
+            (vec![&page, &page], 1),
         ] {
             assert_eq!(place(outcomes.into_iter()), expected);
         }

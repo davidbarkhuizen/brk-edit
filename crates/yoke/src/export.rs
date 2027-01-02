@@ -12,7 +12,7 @@ use yoke_llm::Call;
 use yoke_syntax::markdown::{apart, quoted};
 use yoke_tui::{copyable, printable};
 
-use crate::dialogs::{End, Exchange};
+use crate::dialogs::{Content, End, Exchange};
 use crate::notes;
 use crate::tools::{self, Outcome};
 use crate::words::{self, block, first_words, fitting, row, size, ticks, told, total};
@@ -191,10 +191,14 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
     }
     pieces.push(Piece::Question(copyable(&exchange.question)));
     for attachment in &exchange.attached {
+        let text = match &attachment.content {
+            Content::Text(text) if detail => Some(copyable(text)),
+            _ => None,
+        };
         pieces.push(Piece::Attached(
             printable(&attachment.name),
-            size(attachment.text.len() as u64),
-            detail.then(|| copyable(&attachment.text)),
+            size(attachment.bytes),
+            text,
         ));
     }
     pieces.push(Piece::Speaker(Some(printable(&exchange.model))));

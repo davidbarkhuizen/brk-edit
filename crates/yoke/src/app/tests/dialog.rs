@@ -105,14 +105,10 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
     } else if first.starts_with("POST /api/chat") {
         let mut body = request.json();
         let messages = body["messages"].as_array_mut().unwrap();
-        // A dialog from an older yoke has none.
-        let first = if messages[0]["role"] == "system" {
-            messages.remove(0)
-        } else {
-            Default::default()
-        };
+        let first = messages.remove(0);
+        assert_eq!(first["role"], "system");
         let asks = Asked {
-            system: first["content"].as_str().unwrap_or("").to_owned(),
+            system: first["content"].as_str().unwrap().to_owned(),
             body: body.to_string(),
             stream,
         };
@@ -1103,7 +1099,7 @@ fn steps_are_shown_folded_and_sent_again() {
     run.open_workspace();
     let question = |tools: &str| {
         format!(
-            r#"{{"from":"user","server":"ollama","model":"small","text":"one","tools":"{tools}"}}"#
+            r#"{{"from":"user","server":"ollama","model":"small","system":"be kind","text":"one","tools":"{tools}"}}"#
         )
     };
     let call = |id: &str, path: &str, rest: &str| {
@@ -1126,7 +1122,7 @@ fn steps_are_shown_folded_and_sent_again() {
         let folder = run.path("state/dialogs");
         fs::create_dir_all(&folder).unwrap();
         let lines = [
-            r#"{"yoke_dialog":3,"workspace":"/p"}"#,
+            r#"{"yoke_dialog":4,"workspace":"/p"}"#,
             &question(tools),
             &step,
             reply,

@@ -9,4 +9,4 @@ What was called a project is now a workspace. The old names are not read any mor
 | Commands in the settings for keys | `find-in-project`, `replace-in-project` | `find-in-workspace`, `replace-in-workspace` |
 | `--boxes`, `--offer` | `project` | `workspace` |
 
-yoke names an old setting that it finds, and does not change your files. Dialogs from 0.1 are not listed, and only yoke 0.1 can open them. They stay on disk until you delete them, also with **Clear LLM Dialog Logs**.
+yoke names an old setting that it finds, and does not change your files. Dialogs from older versions are not listed, and cannot be opened. They stay on disk until you delete them, also with **Clear LLM Dialog Logs**.

@@ -180,9 +180,6 @@ impl Settings {
                     let read = Instructions::read(values);
                     settings.instructions = read.map_err(|e| format!("prompt: {e}"))?;
                 }
-                // Where yoke-query-proxy was, up to 0.6.0. It says that itself
-                // now, as every tool server.
-                "external-llm" => {}
                 "classifier" => {
                     for (name, value) in values {
                         if name != "stand-in" {
@@ -1178,6 +1175,7 @@ mod tests {
             ("[classifier]\nmodel = 'x'", "no setting \"model\""),
             ("server = 'other'", "server must be"),
             ("[other]", "no section \"other\""),
+            ("[external-llm]", "no section \"external-llm\""),
             ("[deepseek]\naddress = 'http://x'", "no setting \"address\""),
             ("[deepseek]\nkey = 'x'", "no setting \"key\""),
             ("[deepseek]\nthink = 'xhigh'", "think for deepseek"),
@@ -1192,16 +1190,11 @@ mod tests {
     }
 
     #[test]
-    fn where_the_query_proxy_was_does_not_matter_any_more() {
-        let settings = "server = 'ollama'\n[external-llm]\naddress = 'http://127.0.0.1:9'\n\
-                        [toolboxes]\nexternal-llm = 'offer'\n[ollama]\nmodel = 'small'";
-        let settings = Settings::parse(settings).unwrap();
-        assert_eq!(settings.server, Kind::Ollama);
-        assert_eq!(settings.ollama.model, "small");
+    fn the_box_of_a_server_is_off_unless_the_user_turns_it_on() {
+        let settings = Settings::parse("[toolboxes]\nexternal-llm = 'offer'").unwrap();
         let boxes = settings.toolboxes.boxes(None);
         let others: Vec<_> = boxes.others().collect();
         assert_eq!(others, [("external-llm", tools::State::Offer)]);
-        // It is off unless the user says something else.
         let boxes = Settings::parse(TEMPLATE).unwrap().toolboxes.boxes(None);
         assert_eq!(boxes.others().count(), 0);
     }

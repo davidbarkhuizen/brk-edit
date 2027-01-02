@@ -94,6 +94,8 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-7 | `a_dialog_is_kept_and_goes_on_where_it_was`, `dialogs_come_back_whole_and_go_on`, `quitting_waits_until_the_reply_is_kept`, `a_dialog_that_cannot_be_kept_says_so` | Tab 8 |
 | LLM-8 | `dialogs_are_cleared_after_asking`, `clearing_leaves_open_dialogs_and_other_files` | |
 | LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question` | Tab 6 |
+| ATT-12 | `every_kind_of_attachment_comes_back`, `an_image_that_is_missing_was_not_kept`, `the_model_hears_what_it_does_not_get` | |
+| ATT-13 | `dialogs_of_other_versions_are_not_listed_but_cleared`, `clearing_leaves_open_dialogs_and_other_files` | |
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
@@ -160,7 +162,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-14 | `a_change_is_made_only_to_the_text_it_was_shown_for` | |
 | TOOL-15 | `changes_of_a_step_belong_together`, `a_change_is_made_only_to_the_text_it_was_shown_for` | |
 | TOOL-16 | `what_is_private_or_read_only_is_not_changed`, `a_file_with_unsaved_text_from_earlier_is_not_changed` | |
-| TOOL-17 | `a_question_after_a_stopped_change_knows_of_it`, `a_question_that_changed_files_is_sent_even_if_it_was_stopped`, `a_change_that_was_not_made_never_looks_made` | Tab 15 |
+| TOOL-17 | `a_question_after_a_stopped_change_knows_of_it`, `a_question_with_steps_is_sent_even_if_it_was_stopped`, `a_change_that_was_not_made_never_looks_made` | Tab 15 |
 | TOOL-29 | `edits_are_only_offered_if_they_are_allowed`, `only_what_is_from_files_is_asked_about` | |
 | TOOL-30 | `the_nearest_folder_counts`, `mistakes_are_explained`, `the_settings_for_models_are_read_and_mistakes_explained` | |
 | TOOL-31 | `a_model_opens_a_toolbox_without_a_workspace`, `without_any_toolbox_there_are_no_tools` | |
@@ -172,10 +174,10 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-38 | `a_model_opens_a_toolbox_without_a_workspace` | Tab 16 |
 | TOOL-39 | `the_current_time_says_where`, `without_a_zone_only_named_ones_work` | |
 | TOOL-36, TOOL-40 | `only_what_is_from_files_is_asked_about` | Tab 16 |
-| TOOL-41 | `a_question_is_sent_only_after_the_user_has_agreed`, `several_questions_are_answered_one_by_one`, `all_of_a_long_question_is_shown`, `everything_in_a_clean_text_can_be_seen`, `what_could_be_a_key_is_found`, `a_question_for_another_model_goes_there_as_it_is_shown`, `all_that_is_sent_is_shown_first`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `a_question_for_the_external_model_is_agreed_to_in_the_terminal`, `a_dialog_from_before_there_was_a_server_goes_on` | |
+| TOOL-41 | `a_question_is_sent_only_after_the_user_has_agreed`, `several_questions_are_answered_one_by_one`, `all_of_a_long_question_is_shown`, `everything_in_a_clean_text_can_be_seen`, `what_could_be_a_key_is_found`, `a_question_for_another_model_goes_there_as_it_is_shown`, `all_that_is_sent_is_shown_first`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `a_question_for_the_external_model_is_agreed_to_in_the_terminal` | |
 | TOOL-42 | `a_question_is_sent_only_after_the_user_has_agreed`, `the_box_is_unknown_unless_the_user_allows_it`, `a_page_is_fetched_after_the_user_has_agreed` | |
 | TOOL-43 | `a_result_begins_with_what_yoke_says`, `everything_in_a_clean_text_can_be_seen`, `a_web_link_asks_if_tools_were_used`, `a_note_is_not_in_the_text_of_a_stranger_if_there_is_another` | |
-| TOOL-44 | `errors_are_explained_to_the_model_and_the_user`, `several_questions_are_answered_one_by_one`, `a_dialog_from_before_there_was_a_server_goes_on`, and those of [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy/tree/main/src/tests) | |
+| TOOL-44 | `errors_are_explained_to_the_model_and_the_user`, `several_questions_are_answered_one_by_one`, and those of [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy/tree/main/src/tests) | |
 | TOOL-45 | `a_new_file_is_worked_out_but_not_made`, `edits_are_only_offered_if_they_are_allowed`, `a_model_can_read_a_workspace` | Tab 17 |
 | TOOL-46 | `a_new_file_is_written_once_the_user_agrees`, `a_new_file_never_replaces_what_came_meanwhile` | Tab 17 |
 | TOOL-47 | `a_new_file_is_written_once_the_user_agrees`, `nothing_of_a_step_is_left_if_a_file_cannot_be_written`, `a_new_file_gets_its_folders` | Tab 17 |
@@ -199,7 +201,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | TOOL-73 | `all_that_is_sent_is_shown_first` | |
 | TOOL-74, TOOL-75, TOOL-77 | `a_result_begins_with_what_yoke_says`, `a_long_result_is_read_on_without_the_server` | |
 | TOOL-76 | `errors_are_explained_to_the_model_and_the_user`, `a_dialog_keeps_the_tools_that_it_had` | |
-| TOOL-78 | `yolo_mode_does_not_turn_on_a_server`, `what_yolo_mode_once_offered_is_no_reason_to_use_a_server` | |
+| TOOL-78 | `yolo_mode_does_not_turn_on_a_server` | |
 | TOOL-79 | `the_settings_for_models_are_read_and_mistakes_explained`, `the_user_sets_how_many_steps_there_are`, `the_terminal_uses_the_limit_too` | |
 | TOOL-80, TOOL-81, TOOL-82 | `the_user_sets_how_many_steps_there_are` | |
 | TOOL-83 | `the_user_sets_how_many_steps_there_are`, `the_end_says_after_how_many_steps_a_question_was_stopped` | |
@@ -232,7 +234,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | SRV-14 | `nothing_runs_before_the_user_agrees_and_one_answer_is_enough`, `refusing_leaves_the_rest_and_the_next_one_asks_again`, `what_was_agreed_can_be_taken_back_while_something_runs`, `another_machine_is_another_question`, `nobody_is_asked_in_yolo_mode`, `a_classifier_answers_for_one_step`, `another_workspace_ends_what_runs`, `programs_run_only_where_the_user_has_agreed`, `a_box_that_a_step_opens_counts_for_what_it_runs`, `the_terminal_runs_programs_without_a_question` | |
 | WORK-1 | `nothing_that_a_model_or_user_reads_says_project` | |
 | WORK-2 | `mistakes_are_explained` | |
-| WORK-3 | `files_that_are_no_dialog_are_refused` | |
+| WORK-3 | `files_that_are_no_dialog_are_refused`, `dialogs_of_other_versions_are_not_listed_but_cleared` | |
 | WORK-4 | `searches_what_git_would_track`, `a_path_is_judged_as_when_going_through_the_folder`, `nothing_private_is_reached`, `a_file_is_not_created_where_it_could_not_be_seen` | |
 | LAST-1 | `the_workspace_opens_again_whatever_was_opened_in_it`, `the_last_file_opens_again_without_a_path`, `a_new_file_is_the_last_one_once_it_is_saved` | |
 | LAST-2 | `the_last_file_opens_again_without_a_path`, `the_last_location_opens_again_also_from_the_launcher` | |

@@ -153,7 +153,7 @@ There is no single undo across unopened files, and the confirmation says so.
 |---|---|
 | WORK-1 | yoke says *workspace* for the open folder: on the screen, in commands, in settings, to the model and in the documentation |
 | WORK-2 | Old names in the settings are not read any more, and get the error for an unknown name ([why](archive/spec-workspace.md#4-a-breaking-change)) |
-| WORK-3 | Dialogs from yoke 0.1 are refused with a message that says why, and are not listed. Their files stay where they are |
+| WORK-3 | Dialogs whose files have the form of an older yoke are refused with a message that says so, and are not listed. Their files stay where they are until they are cleared (LLM-8) |
 | WORK-4 | What Git ignores is not searched, not replaced in, and not reachable for a model |
 
 The tree shows it in a side panel.
@@ -298,7 +298,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-6 | The header shows the server, the model, thinking, how much of the context is used, and what is happening. It says `remote` if messages may leave the user's network |
 | LLM-7 | Dialogs are kept in the user's state folder, one file each, named by the time they began. They can be opened again and continued |
 | LLM-8 | **Clear LLM Dialog Logs** deletes them, after asking |
-| LLM-9 | The selection, or the current file, can be attached to a message. Nothing from the workspace is ever sent otherwise, unless the user has turned on tools (TOOL-2) in that dialog |
+| LLM-9 | The selection, or the current file, can be attached to a message. Only what the user writes or attaches is sent, unless the user has turned on tools (TOOL-2) in that dialog |
 | LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
 | LLM-11 | The API key is never shown, logged, or written by yoke |
 | LLM-12 | yoke makes no network request until a dialog needs one |
@@ -312,6 +312,15 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-20 | The user can add instructions, in general and for single workspaces. A workspace cannot add any by itself |
 | LLM-21 | The user can see exactly what is sent |
 | LLM-22 | It is the same for every server, except for that name |
+
+### Attachments
+
+| ID | Requirement |
+|---|---|
+| ATT-12 | The dialog's file has all that was attached, as it is sent. It can be opened again and continued without the original files |
+| ATT-13 | **Clear LLM Dialog Logs** deletes attachments with their dialogs |
+
+The file has a line for each question, with its attachments. Each has its name, its type, its size, what became of it (`text`, `image` or `name only`), and a note if something is missing. An image has a line of its own after the question. If that line is missing, as after a power cut, the dialog still opens, and the model is told that the image was not kept. yoke does not attach images yet: the form is ready for them.
 
 ### Interruptions
 

@@ -48,10 +48,9 @@ fn dialog() -> Vec<Exchange> {
     );
     one.system = "You are small.".into();
     one.note = Some("[yoke: you were <b>]".into());
-    one.attached.push(Attachment {
-        name: "src/app.rs, lines 1-2".into(),
-        text: "a\n```\nb".into(),
-    });
+    let name = "src/app.rs, lines 1-2".into();
+    let attachment = Attachment::text(name, "a\n```\nb".into());
+    one.attached.push(attachment);
     let mut edit = call(
         "edit_file",
         r#"{"path":"a.rs","old_text":"one\ntwo","new_text":"three"}"#,
@@ -300,10 +299,8 @@ fn hostile() -> Vec<Exchange> {
     one.model = line.clone();
     one.system = HOSTILE.into();
     one.thinking = HOSTILE.into();
-    one.attached.push(Attachment {
-        name: line.clone(),
-        text: HOSTILE.into(),
-    });
+    let attachment = Attachment::text(line.clone(), HOSTILE.into());
+    one.attached.push(attachment);
     let calls = vec![
         call(&line, HOSTILE, HOSTILE, None),
         call("read_file", HOSTILE, HOSTILE, Some(&line)),

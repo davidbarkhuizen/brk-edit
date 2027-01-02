@@ -19,4 +19,4 @@ It belongs to [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-p
 external-llm = "offer"
 ```
 
-yoke finds it while it runs, and needs no address. **If you used it with yoke 0.6.0 or older, update yoke-query-proxy too.** Otherwise the top row says `external-llm: no server`. A section `[external-llm]` in your settings has no effect any more, and you can delete it.
+yoke finds it while it runs, and needs no address. If the top row says `external-llm: no server`, yoke-query-proxy does not run, or is too old. A section `[external-llm]` in your settings, which yoke 0.6.0 had, is an error: delete it.

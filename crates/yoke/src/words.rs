@@ -95,7 +95,7 @@ pub fn row(call: &Call, outcome: &Outcome) -> String {
 }
 
 pub fn label(attachment: &Attachment) -> String {
-    let size = size(attachment.text.len() as u64);
+    let size = size(attachment.bytes);
     format!("{} ({size})", printable(&attachment.name))
 }
 
