@@ -387,7 +387,7 @@ time = \"offer\"
 # Ask another model, brave.ai, which can search the web. You see and agree to
 # each question
 # external-llm = \"off\"
-# web-tool-service has:
+# yoke-web-service has:
 # Search the web and fetch pages. You see and agree to each search and address
 # web = \"off\"
 # Read PDF and HTML files as text: those in the workspace, and with offer or

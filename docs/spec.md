@@ -476,7 +476,7 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-63 | A page without text of its own is read by OCR |
 | TOOL-64 | The result says for each page where its text came from, and that text from OCR may be wrong |
 | TOOL-65 | A result that is cut says how to get the rest. All text of a page can be reached |
-| TOOL-66 | yoke itself does not read the PDF. It sends the file only to the user's own web-tool-service, which reads it in a sandbox and keeps nothing |
+| TOOL-66 | yoke itself does not read the PDF. It sends the file only to the user's own yoke-web-service, which reads it in a sandbox and keeps nothing |
 | TOOL-67 | If the service, a program or a language for OCR is missing, the model and the user are told, and what works without it goes on working |
 | TOOL-68 | `read_pdf` reaches only what `read_file` could reach, and writes nothing to the workspace |
 | TOOL-70 | A model can search the public web, and fetch a page by its address and get its text |
@@ -512,7 +512,7 @@ Tools let the model read the workspace, and propose changes to it.
 
 ### Tool servers
 
-A tool server is a program of its own that has tools for a model, such as [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) for the web and PDF files. yoke needs no code for a new one. [Their interface](spec-tool-servers.md) says how the two talk.
+A tool server is a program of its own that has tools for a model, such as [yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service) for the web and PDF files. yoke needs no code for a new one. [Their interface](spec-tool-servers.md) says how the two talk.
 
 | ID | Requirement |
 |---|---|
@@ -531,7 +531,7 @@ A tool server is a program of its own that has tools for a model, such as [web-t
 | SRV-13 | The user can set an email address once, in yoke, for all servers. They pass it on only to a third party whose rules ask programs for one, and only encrypted |
 | SRV-14 | No program that a model has written runs on a server before the user has agreed to that in the dialog, unless [yolo mode](archive/spec-llm-approval.md#4-yolo-mode) is on. One answer holds for a server and its machine until the tab closes, and can be taken back. That stops what runs |
 
-No server uses SRV-9 and SRV-14 yet, so they were tried only with a stand-in in the tests. SRV-12 was tried by hand on 1 January 2027, with web-tool-service and yoke-query-proxy on another machine and [`tools/tool-servers-from`](../tools/tool-servers-from) between them: that program has its own tests, and yoke has no code for it.
+No server uses SRV-9 and SRV-14 yet, so they were tried only with a stand-in in the tests. SRV-12 was tried by hand on 1 January 2027, with yoke-web-service and yoke-query-proxy on another machine and [`tools/tool-servers-from`](../tools/tool-servers-from) between them: that program has its own tests, and yoke has no code for it.
 
 Some are only proposed, and are not built: TOOL-18 to TOOL-28 in [tools for assembler](spec-llm-assembler-tools.md).
 

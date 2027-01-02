@@ -10,7 +10,7 @@ A **tool server** is a program of its own that has tools for a language model, o
 
 | Server | Tools | What it asks of the interface |
 |---|---|---|
-| [web-tool-service](https://github.com/davidbarkhuizen/web-tool-service) | Search, fetch, PDF | Sends to strangers; gets a file of the user; long results |
+| [yoke-web-service](https://github.com/davidbarkhuizen/yoke-web-service) | Search, fetch, PDF | Sends to strangers; gets a file of the user; long results |
 | [debug-sandbox-service](https://github.com/davidbarkhuizen/debug-sandbox-service) | Build, run, debug | Keeps a state for each dialog; runs programs; no step twice |
 | [yoke-query-proxy](https://github.com/davidbarkhuizen/yoke-query-proxy) | Ask another model | Sends to a third party; slow |
 
@@ -41,7 +41,7 @@ A **tool server** is a program of its own that has tools for a language model, o
 At its start, a server writes `$XDG_RUNTIME_DIR/tool-servers/NAME.json`, mode 0600, in a folder of mode 0700:
 
 ```json
-{"interface": 1, "name": "web-tool-service", "address": "http://127.0.0.1:7392", "secret": "…"}
+{"interface": 1, "name": "yoke-web-service", "address": "http://127.0.0.1:7392", "secret": "…"}
 ```
 
 - `NAME` is the name of the server: 1 to 40 lower-case letters, digits and `-`
@@ -81,7 +81,7 @@ A server can have more, for other clients. yoke uses only these.
 ```json
 {
   "interface": 1,
-  "name": "web-tool-service",
+  "name": "yoke-web-service",
   "version": "0.1.0",
   "boxes": [{"name": "web", "purpose": "Search the web, fetch pages and read their text"}],
   "tools": [{
@@ -316,7 +316,7 @@ web = "off"
 
 ## 10. Order of work
 
-1. The tool `fetch_url` in web-tool-service, with sections 3 to 6. **Built**
+1. The tool `fetch_url` in yoke-web-service, with sections 3 to 6. **Built**
 2. yoke's side, for any server. **Built,** in `tools/servers.rs`
 3. Search and PDF: only in the server. **Built**
 4. `yoke-query-proxy` moves to this interface, and `external-llm` leaves yoke's code. **Built.** The proxy keeps its older interface for other programs and for yoke up to 0.6.0

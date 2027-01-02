@@ -314,7 +314,7 @@ fn a_server_is_found_only_if_nobody_else_could_be_it() {
     let moved = place.folder.path().join("elsewhere.json");
     fs::rename(&fake.file, &moved).unwrap();
     symlink(&moved, &fake.file).unwrap();
-    nothing("web-tool-service: ");
+    nothing("yoke-web-service: ");
     fs::remove_file(&fake.file).unwrap();
     // It says another name than its file.
     fs::rename(&moved, folder.join("other.json")).unwrap();
@@ -583,7 +583,7 @@ fn errors_are_explained_to_the_model_and_the_user() {
             "200 OK",
             json!({ "answer": "x" }),
             STRANGE,
-            Some("web-tool-service gave no text"),
+            Some("yoke-web-service gave no text"),
         ),
     ] {
         let outcome = place.after(&allowed, &fake, &url, |put| put.respond(status, &body));
@@ -611,14 +611,14 @@ fn errors_are_explained_to_the_model_and_the_user() {
     assert_eq!(outcome.result, format!("error: {CHANGED}"));
     assert_eq!(
         outcome.why.unwrap(),
-        "web-tool-service has changed. Begin a new dialog"
+        "yoke-web-service has changed. Begin a new dialog"
     );
     fake.info.lock().unwrap()["tools"] = json!([]);
     assert_eq!(send().result, format!("error: {CHANGED}"));
     fs::remove_file(&fake.file).unwrap();
     let outcome = send();
     assert_eq!(outcome.result, format!("error: {UNREACHABLE}"));
-    assert_eq!(outcome.why.unwrap(), "web-tool-service: it does not run");
+    assert_eq!(outcome.why.unwrap(), "yoke-web-service: it does not run");
     assert!(fake.calls.try_recv().is_err());
 }
 
@@ -968,7 +968,7 @@ fn a_file_is_turned_into_text_whole() {
     assert_eq!(error, "the tool failed");
     assert!(
         why.unwrap()
-            .starts_with("lost the connection to web-tool-service")
+            .starts_with("lost the connection to yoke-web-service")
     );
 }
 
