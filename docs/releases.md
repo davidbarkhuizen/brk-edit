@@ -4,7 +4,8 @@ Every feature in the [specification](spec.md) works. [The checks](checks.md) say
 
 | Version | Day | |
 |---|---|---|
-| 0.14.0 | 2 January 2027 | Makes searching easier for models: fewer calls fail, and they are told when a long line is shown only in part |
+| 0.15.0 | 2 January 2027 | [Attaches files](models/README.md) to a message: dragged into the terminal, copied in another program, or by their path. Long text that you paste is attached too, and no longer fills the box. Dialogs of older versions do not open any more: export them with the old version first |
+| 0.14.0 | | Makes searching easier for models: fewer calls fail, and they are told when a long line is shown only in part |
 | 0.13.1 | | A paste that stalls no longer types its rest, which could send a half message. The question about what tools found counts only that, and after a refusal the model still sees its own errors |
 | 0.13.0 | | `Alt+P` shows or hides the [Markdown preview](guide/markdown-preview.md), instead of `F8` |
 | 0.12.0 | | Shows in the top row of a dialog [how much credit is left](models/README.md#the-context-and-changing-the-model), if the server can say so, as DeepSeek can |

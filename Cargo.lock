@@ -2821,7 +2821,7 @@ checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yoke-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "grep-matcher",
  "grep-regex",
@@ -2832,7 +2832,7 @@ dependencies = [
 
 [[package]]
 name = "yoke-interface"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "jiff",
  "notify",
@@ -2854,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "yoke-llm"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "rustls",
  "serde_json",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "yoke-syntax"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "pulldown-cmark",
  "yoke-core",
@@ -2872,7 +2872,7 @@ dependencies = [
 
 [[package]]
 name = "yoke-test"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -2880,7 +2880,7 @@ dependencies = [
 
 [[package]]
 name = "yoke-tui"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "arboard",
  "crossterm",
@@ -2897,7 +2897,7 @@ dependencies = [
 
 [[package]]
 name = "yoke-workspace"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "ignore",
  "rustix",
