@@ -105,8 +105,8 @@ pub struct AttachedRow {
     pub name: String,
     /// What it is, and what the model gets.
     pub says: String,
-    /// Goes on with why that is not more, if there is room for it.
-    pub why: String,
+    /// Goes on with why that is not all, and where it is, if there is room.
+    pub more: String,
 }
 
 impl Pending {
@@ -228,7 +228,7 @@ impl Dialog {
         let used = self.usage().map_or(0, tools::used);
         let mut all = 0;
         let row = |pending: &Pending| {
-            let mut why = String::new();
+            let mut more = String::new();
             let says = match &pending.state {
                 State::Reading { what, .. } => format!("→ {}", what.says()),
                 State::Ready(attachment) => {
@@ -238,7 +238,7 @@ impl Dialog {
                         Origin::File { place, .. } => place,
                         _ => "",
                     };
-                    match &attachment.content {
+                    let says = match &attachment.content {
                         Content::Text(text) => {
                             let lines = count(text.lines().count(), "line", "lines");
                             // The same estimate as for what tools find.
@@ -255,22 +255,24 @@ impl Dialog {
                                 }
                                 None => String::new(),
                             };
-                            format!("{what}, {lines}, {size}{place} → as text{share}")
+                            format!("{what}, {lines}, {size} → as text{share}")
                         }
                         Content::Image(_) | Content::Nothing => {
                             if let Some(note) = &attachment.note {
-                                why = format!(": {}", printable(note.trim_end_matches('.')));
+                                more = format!(": {}", printable(note.trim_end_matches('.')));
                             }
-                            format!("{what}, {size}{place} → only name, type and size")
+                            format!("{what}, {size} → only name, type and size")
                         }
-                    }
+                    };
+                    more += place;
+                    says
                 }
             };
             AttachedRow {
                 number: pending.number,
                 name: printable(pending.name()),
                 says,
-                why,
+                more,
             }
         };
         self.attached.iter().map(row).collect()
@@ -685,7 +687,7 @@ impl App {
         let hidden = place.chars().count().saturating_sub(PLACE);
         let end: String = place.chars().skip(hidden).collect();
         let cut = if hidden > 0 { "…" } else { "" };
-        format!(", {says} {cut}{end}")
+        format!(" ({says} {cut}{end})")
     }
 
     // ---- attaching and removing ----

@@ -94,10 +94,10 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-7 | `a_dialog_is_kept_and_goes_on_where_it_was`, `dialogs_come_back_whole_and_go_on`, `quitting_waits_until_the_reply_is_kept`, `a_dialog_that_cannot_be_kept_says_so` | Tab 8 |
 | LLM-8 | `dialogs_are_cleared_after_asking`, `clearing_leaves_open_dialogs_and_other_files` | |
 | LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question` | Tab 6 |
-| ATT-1 | `files_dragged_into_the_terminal_are_attached`, `copied_files_are_attached_also_if_they_come_late`, `a_file_is_attached_by_its_path`, `a_paste_that_tmux_knows_better_can_be_files`, `paths_are_split_as_a_shell_does`, `long_text_becomes_an_attachment`, `long_is_more_than_the_box_can_show`, `only_the_box_of_a_dialog_attaches`, `a_paste_that_tmux_knows_better_can_be_long`, `what_yoke_copied_keeps_its_pieces` | Tab 22, 24, 25, 26 |
+| ATT-1 | `a_paste_ends_an_older_notice`, `files_dragged_into_the_terminal_are_attached`, `copied_files_are_attached_also_if_they_come_late`, `a_file_is_attached_by_its_path`, `a_paste_that_tmux_knows_better_can_be_files`, `paths_are_split_as_a_shell_does`, `long_text_becomes_an_attachment`, `long_is_more_than_the_box_can_show`, `only_the_box_of_a_dialog_attaches`, `a_paste_that_tmux_knows_better_can_be_long`, `what_yoke_copied_keeps_its_pieces` | Tab 22, 24, 25, 26 |
 | ATT-2 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_low_window_has_one_line_for_what_is_attached`, `names_are_cut_first_and_safe_to_show`, `a_row_says_how_much_of_the_context_it_takes`, `a_row_says_where_a_link_leads` | Tab 22 |
 | ATT-3 | By design: only sending a message uses what is attached | |
-| ATT-4 | `files_dragged_into_the_terminal_are_attached`, `the_content_says_what_a_file_is`, `the_model_hears_what_it_does_not_get` | |
+| ATT-4 | `a_folder_hides_neither_the_name_nor_what_is_sent`, `files_dragged_into_the_terminal_are_attached`, `the_content_says_what_a_file_is`, `the_model_hears_what_it_does_not_get` | |
 | ATT-5 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_late_answer_without_its_row_is_dropped` | Tab 22 |
 | ATT-6 | `what_was_pasted_can_go_into_the_box_after_all`, `a_refused_question_brings_its_attachments_back`, `a_dragged_file_can_be_a_path_in_the_box` | Tab 22 |
 | ATT-7 | `the_menu_of_the_box_always_has_paste`, `names_and_default_keys_are_unique` | |
