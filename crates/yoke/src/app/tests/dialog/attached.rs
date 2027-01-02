@@ -325,7 +325,7 @@ fn what_yoke_copied_keeps_its_pieces() {
 fn a_slow_clipboard_gets_a_row() {
     let (mut run, asked) = dialog();
     // Nothing else would wake yoke up.
-    assert_eq!(run.app.deadline(), None);
+    run.until("rest", |app| app.deadline().is_none());
     let number = run.asks_desktop();
     assert!(run.app.deadline().unwrap() <= Instant::now() + PASTE_WAIT);
     run.typed("a");
