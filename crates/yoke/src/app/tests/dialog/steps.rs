@@ -4,6 +4,7 @@ mod classifier;
 mod contexts;
 mod edits;
 mod files;
+mod images;
 mod moving;
 mod outside;
 mod programs;

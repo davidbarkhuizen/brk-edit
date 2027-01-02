@@ -12,7 +12,7 @@ use yoke_llm::Call;
 use yoke_syntax::markdown::{apart, quoted};
 use yoke_tui::{copyable, printable};
 
-use crate::dialogs::{Content, End, Exchange};
+use crate::dialogs::{self, End, Exchange, Image};
 use crate::notes;
 use crate::tools::{self, Outcome};
 use crate::words::{self, block, first_words, fitting, kind, row, ticks, told, total};
@@ -44,8 +44,8 @@ enum Piece {
     /// What yoke told the model, for the detail.
     Note(String),
     Question(String),
-    /// Its name, its type and size, and its text for the detail.
-    Attached(String, String, Option<String>),
+    /// Its name, its type and size, and its content for the detail.
+    Attached(String, String, Option<Content>),
     /// For the detail.
     Thinking(String),
     Reply(String),
@@ -61,6 +61,13 @@ enum Piece {
 struct Inside {
     asked: Asked,
     found: String,
+}
+
+/// What is attached, as it is shown.
+enum Content {
+    Text(String),
+    /// Its address, which has all of it.
+    Image(String),
 }
 
 enum Asked {
@@ -137,12 +144,14 @@ impl Export {
                 Piece::Speaker(None) => ("## You".into(), false),
                 Piece::Speaker(Some(model)) => (format!("## {}", escaped(model)), false),
                 Piece::Question(question) => (quoted(question), false),
-                Piece::Attached(name, kind, text) => {
-                    let mut part = format!("*Attached: {} ({kind})*", code(name));
-                    if let Some(text) = text {
-                        part += &format!("\n\n{}", block("text", text));
-                    }
-                    (part, false)
+                Piece::Attached(name, kind, content) => {
+                    let (more, text) = match content {
+                        Some(Content::Text(text)) => ("", format!("\n\n{}", block("text", text))),
+                        Some(Content::Image(_)) => ("; image, not included", String::new()),
+                        None => ("", String::new()),
+                    };
+                    let name = code(name);
+                    (format!("*Attached: {name} ({kind}{more})*{text}"), false)
                 }
                 Piece::Thinking(text) => (format!("*Thinking*\n\n{}", block("text", text)), false),
                 Piece::Note(note) => (
@@ -191,14 +200,15 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
     }
     pieces.push(Piece::Question(copyable(&exchange.question)));
     for attachment in &exchange.attached {
-        let text = match &attachment.content {
-            Content::Text(text) if detail => Some(copyable(text)),
+        let content = match &attachment.content {
+            dialogs::Content::Text(text) if detail => Some(Content::Text(copyable(text))),
+            dialogs::Content::Image(image) if detail => Some(Content::Image(address(image))),
             _ => None,
         };
         pieces.push(Piece::Attached(
             printable(&attachment.name),
             kind(attachment),
-            text,
+            content,
         ));
     }
     pieces.push(Piece::Speaker(Some(printable(&exchange.model))));
@@ -216,6 +226,10 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
     if detail && (exchange.usage.is_some() || !exchange.steps.is_empty()) {
         pieces.push(Piece::Total(total(exchange)));
     }
+}
+
+fn address(image: &Image) -> String {
+    format!("data:{};base64,{}", image.format.mime(), image.base64)
 }
 
 fn inside(call: &Call, outcome: &Outcome, note: Option<&str>) -> Inside {

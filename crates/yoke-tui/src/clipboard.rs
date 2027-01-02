@@ -4,6 +4,7 @@ mod x11;
 
 use std::env;
 use std::io::{self, Read, stdout};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -81,6 +82,14 @@ pub enum Taken {
     /// Such as those copied in a file manager.
     Files(Vec<PathBuf>),
     Text(String),
+    Image {
+        width: usize,
+        height: usize,
+        /// For each pixel red, green, blue, and how solid it is.
+        pixels: Vec<u8>,
+    },
+    /// An image that cannot be read.
+    BadImage,
     /// The desktop has something else, or nothing.
     Nothing,
     /// There is no desktop to ask. `remote` is so over SSH.
@@ -197,7 +206,12 @@ fn serve(requests: &Receiver<Request>, reply: impl Fn(ClipboardReply)) {
                         // First, as file managers offer files as text too.
                         Ok(other) => match local_files(other.get().file_list()) {
                             Some(files) => Taken::Files(files),
-                            None => taken(other.get_text()),
+                            None => match taken(other.get_text()) {
+                                // Last, as spreadsheets offer a picture of
+                                // their cells too.
+                                Taken::Nothing => image(|| other.get_image()),
+                                taken => taken,
+                            },
                         },
                         Err(_) => Taken::Unreachable { remote: false },
                     }
@@ -224,6 +238,20 @@ fn taken(text: Result<String, arboard::Error>) -> Taken {
         Ok(text) => Taken::Text(text),
         Err(arboard::Error::ContentNotAvailable) => Taken::Nothing,
         Err(_) => Taken::Failed,
+    }
+}
+
+/// Reading an image also decodes it. An error there must not end this thread.
+fn image(read: impl FnOnce() -> Result<arboard::ImageData<'static>, arboard::Error>) -> Taken {
+    match catch_unwind(AssertUnwindSafe(read)) {
+        Ok(Ok(image)) => Taken::Image {
+            width: image.width,
+            height: image.height,
+            pixels: image.bytes.into_owned(),
+        },
+        Ok(Err(arboard::Error::ContentNotAvailable)) => Taken::Nothing,
+        Ok(Err(arboard::Error::ConversionFailure)) | Err(_) => Taken::BadImage,
+        Ok(Err(_)) => Taken::Failed,
     }
 }
 
@@ -363,6 +391,32 @@ mod tests {
         assert_eq!(taken(Err(other)), Taken::Nothing);
         let busy = arboard::Error::ClipboardOccupied;
         assert_eq!(taken(Err(busy)), Taken::Failed);
+    }
+
+    #[test]
+    fn an_image_that_cannot_be_read_is_not_a_clipboard_that_fails() {
+        let found = || {
+            let bytes = vec![1, 2, 3, 255].into();
+            Ok(arboard::ImageData {
+                width: 1,
+                height: 1,
+                bytes,
+            })
+        };
+        let expected = Taken::Image {
+            width: 1,
+            height: 1,
+            pixels: vec![1, 2, 3, 255],
+        };
+        assert_eq!(image(found), expected);
+        for (error, expected) in [
+            (arboard::Error::ContentNotAvailable, Taken::Nothing),
+            (arboard::Error::ConversionFailure, Taken::BadImage),
+            (arboard::Error::ClipboardOccupied, Taken::Failed),
+        ] {
+            assert_eq!(image(|| Err(error)), expected);
+        }
+        assert_eq!(image(|| panic!("in a decoder")), Taken::BadImage);
     }
 
     #[test]

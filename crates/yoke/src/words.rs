@@ -4,7 +4,7 @@ use yoke_llm::Call;
 use yoke_tui::printable;
 
 use crate::approval::By;
-use crate::dialogs::{Attachment, End, Exchange};
+use crate::dialogs::{Attachment, End, Exchange, Image};
 use crate::tools::{self, Outcome};
 
 /// The most characters of a note in its row.
@@ -103,6 +103,16 @@ pub fn label(attachment: &Attachment) -> String {
 pub fn kind(attachment: &Attachment) -> String {
     let what = printable(&attachment.what);
     format!("{what}, {}", size(attachment.bytes))
+}
+
+/// How an image is kept.
+pub fn image(image: &Image) -> String {
+    let format = image.format.name().to_uppercase();
+    format!("{format}, {}", pixels((image.width, image.height)))
+}
+
+pub fn pixels((width, height): (u32, u32)) -> String {
+    format!("{width} × {height}")
 }
 
 pub fn size(bytes: u64) -> String {

@@ -261,6 +261,17 @@ impl Dialog {
         self.runs
     }
 
+    /// What an answer about the model has to have as its number.
+    #[cfg(test)]
+    pub fn question(&self) -> u64 {
+        self.question
+    }
+
+    #[cfg(test)]
+    pub fn has_details(&self) -> bool {
+        self.details.is_some()
+    }
+
     /// As if the server was changed, without asking the new one. Returns
     /// whether that has tools.
     #[cfg(test)]
@@ -1177,6 +1188,12 @@ impl App {
     pub(super) fn common_is_set(&mut self, common: Common) {
         let approval = common.approval;
         self.limit = common.limit;
+        self.most_images = common.images;
+        for document in &mut self.documents {
+            if let Some(dialog) = &mut document.dialog {
+                dialog.most_images = common.images;
+            }
+        }
         if self.approval_set != approval {
             self.approval_set = approval;
             self.set_approval(approval);

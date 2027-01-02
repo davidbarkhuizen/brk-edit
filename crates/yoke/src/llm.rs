@@ -72,13 +72,21 @@ pub fn phase_text(phase: Phase) -> &'static str {
 pub struct Common {
     pub approval: Approval,
     pub limit: Limit,
+    /// The most that all images of a dialog may have together, in bytes of
+    /// base64.
+    pub images: usize,
 }
+
+/// `image-mb` is so many bytes, and by default this number.
+const MB: usize = 1_000_000;
+const IMAGE_MB: usize = 10;
 
 impl Default for Common {
     fn default() -> Self {
         Self {
             approval: Approval::Settings,
             limit: Limit::default(),
+            images: IMAGE_MB * MB,
         }
     }
 }
@@ -154,6 +162,13 @@ impl Settings {
             }
             if section == "warn-steps" {
                 settings.common.limit.warn = steps(&section, &values, "off")?;
+                continue;
+            }
+            if section == "image-mb" {
+                let size = values.as_integer().and_then(|n| usize::try_from(n).ok());
+                let size = size.filter(|size| (1..=100).contains(size));
+                let size = size.ok_or("image-mb must be a whole number from 1 to 100")?;
+                settings.common.images = size * MB;
                 continue;
             }
             if section == "approval" {
@@ -346,6 +361,10 @@ server = \"deepseek\"
 # So many steps before that, the model is told, so that it can finish, or stop at
 # a good place. A number, or \"off\"
 # warn-steps = 5
+
+# How many MB all images of one dialog may have together, from 1 to 100. They are
+# sent again with each request. DeepSeek takes no more than about 45.
+# image-mb = 10
 
 # Your email address, for tool servers. They give it only to the few sites that
 # refuse programs without one, such as Wikipedia. The model never sees it.
@@ -1175,6 +1194,20 @@ mod tests {
         for wrong in ["0", "-1", "true", "'none'"] {
             let error = "warn-steps must be a number from 1, or \"off\"";
             let found = warn(&format!("warn-steps = {wrong}"));
+            assert_eq!(found, Err(error.into()), "{wrong}");
+        }
+        let images = |text: &str| check(text).map(|set| set.images);
+        assert!(TEMPLATE.contains("\n# image-mb = 10\n"));
+        for (text, expected) in [
+            ("", 10_000_000),
+            ("image-mb = 1", 1_000_000),
+            ("image-mb = 100", 100_000_000),
+        ] {
+            assert_eq!(images(text), Ok(expected), "{text}");
+        }
+        for wrong in ["0", "-1", "101", "2.5", "true", "'20'", "'unlimited'"] {
+            let error = "image-mb must be a whole number from 1 to 100";
+            let found = images(&format!("image-mb = {wrong}"));
             assert_eq!(found, Err(error.into()), "{wrong}");
         }
         for (text, expected) in [

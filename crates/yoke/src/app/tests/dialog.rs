@@ -96,11 +96,12 @@ fn serve(mut stream: TcpStream, asked: &Sender<Asked>, loaded: &mut bool) {
         let models = r#"{"models":[{"name":"small:latest"},{"name":"big","remote_model":"b"}]}"#;
         write!(stream, "{models}").unwrap();
     } else if first.starts_with("POST /api/show") {
-        let big = request.json()["model"] == "big";
-        let details = if big {
-            r#"{"thinking":{"values":["low","high"]},"serving_context_length":8,"capabilities":[]}"#
-        } else {
-            r#"{"thinking":{"values":[false,true]}}"#
+        let details = match request.json()["model"].as_str() {
+            Some("big") => {
+                r#"{"thinking":{"values":["low","high"]},"serving_context_length":8,"capabilities":[]}"#
+            }
+            Some("sees") => r#"{"capabilities":["tools","vision"]}"#,
+            _ => r#"{"thinking":{"values":[false,true]}}"#,
         };
         write!(stream, "{details}").unwrap();
     } else if first.starts_with("POST /api/chat") {

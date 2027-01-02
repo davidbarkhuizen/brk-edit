@@ -27,6 +27,8 @@ toml = "1"
 # Only for a program on this machine, so without TLS. yoke-llm has the same.
 ureq = { version = "3.6.1", default-features = false }
 notify = "9"
+# Without its default features, which bring many more formats, and threads.
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 rustix = { workspace = true, features = ["fs", "process"] }
 yoke-workspace = { path = "../yoke-workspace" }
 unicode-width.workspace = true

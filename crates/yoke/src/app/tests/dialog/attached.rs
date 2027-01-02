@@ -19,7 +19,7 @@ fn lines(count: usize) -> String {
 
 impl Run {
     /// The rows above the box, in a window that has room for them.
-    fn attached(&mut self) -> Vec<String> {
+    pub(super) fn attached(&mut self) -> Vec<String> {
         let screen = self.screen_of(24);
         let line = screen
             .iter()
@@ -31,7 +31,7 @@ impl Run {
     }
 
     /// As if `Ctrl+V` had asked a desktop that is slow.
-    fn asks_desktop(&mut self) -> u64 {
+    pub(super) fn asks_desktop(&mut self) -> u64 {
         self.app.last_id += 1;
         let (number, id) = (self.app.last_id, self.app.document().id);
         let until = Instant::now() + PASTE_WAIT;
@@ -39,7 +39,7 @@ impl Run {
         number
     }
 
-    fn takes(&mut self, number: u64, taken: Taken) {
+    pub(super) fn takes(&mut self, number: u64, taken: Taken) {
         let reply = ClipboardReply::Taken(number, taken);
         self.app.handle(Message::Clipboard(reply));
     }
@@ -53,15 +53,15 @@ impl Run {
         self.event(mouse_event(kind, column, row));
     }
 
-    fn later(&mut self, by: Duration) {
+    pub(super) fn later(&mut self, by: Duration) {
         self.app.tick(Instant::now() + by);
     }
 
-    fn pastes(&mut self, text: &str) {
+    pub(super) fn pastes(&mut self, text: &str) {
         self.event(Event::Paste(text.into()));
     }
 
-    fn sent(&self, index: usize) -> Vec<String> {
+    pub(super) fn sent(&self, index: usize) -> Vec<String> {
         let dialog = self.app.documents[index].dialog.as_ref().unwrap();
         let rows = dialog.attached_rows().into_iter();
         rows.map(|row| {
@@ -73,7 +73,7 @@ impl Run {
     }
 
     /// Runs a command from the palette, by its title.
-    fn palette(&mut self, command: Command) {
+    pub(super) fn palette(&mut self, command: Command) {
         self.app.run_command(Command::Palette);
         self.typed(command.title());
         self.press("enter");
@@ -749,7 +749,7 @@ fn what_was_pasted_is_not_closed_without_asking() {
 
 /// A folder outside the workspace. Its name is not hidden, unlike that of other
 /// temporary folders.
-fn outside(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
+pub(super) fn outside<T: AsRef<[u8]>>(files: &[(&str, T)]) -> (TempDir, PathBuf) {
     let folder = tempfile::Builder::new().prefix("yoke-").tempdir().unwrap();
     yoke_test::fill(folder.path(), files);
     let path = folder.path().canonicalize().unwrap();
@@ -759,7 +759,7 @@ fn outside(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 impl Run {
     /// Waits until nothing is being read or looked for.
     #[track_caller]
-    fn has_read(&mut self) {
+    pub(super) fn has_read(&mut self) {
         self.until("files", |app| {
             let mut dialogs = app.documents.iter().filter_map(|d| d.dialog.as_ref());
             app.wait.is_none() && dialogs.all(|dialog| dialog.is_reading().is_none())
@@ -775,7 +775,7 @@ impl Run {
         number
     }
 
-    fn updates(&mut self, update: Update) {
+    pub(super) fn updates(&mut self, update: Update) {
         let id = self.app.documents[0].id;
         self.app.handle(Message::Dialog(id, update));
     }
@@ -785,7 +785,7 @@ impl Run {
     }
 
     /// `Ctrl+V` after copying files in another program.
-    fn takes_files(&mut self, files: Vec<PathBuf>) {
+    pub(super) fn takes_files(&mut self, files: Vec<PathBuf>) {
         let number = self.asks_desktop();
         self.takes(number, Taken::Files(files));
     }

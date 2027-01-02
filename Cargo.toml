@@ -26,7 +26,13 @@ strip = true
 
 # Tests spend most of their time in these.
 [profile.dev.package]
+fdeflate = { opt-level = 2 }
+image = { opt-level = 2 }
+image-webp = { opt-level = 2 }
+miniz_oxide = { opt-level = 2 }
+png = { opt-level = 2 }
 ropey = { opt-level = 2 }
 str_indices = { opt-level = 2 }
 unicode-segmentation = { opt-level = 2 }
 unicode-width = { opt-level = 2 }
+zune-jpeg = { opt-level = 2 }

@@ -10,13 +10,14 @@ mod steps;
 use std::collections::BTreeSet;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use yoke_core::{Buffer, Motion, Rope};
 use yoke_llm::{Again, Ending, Event, Message, Usage};
-use yoke_llm::{Call, Details, Kind, Model, Server, balance, models};
+use yoke_llm::{Call, Details, Image, Kind, Model, Server, balance, models};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
@@ -28,7 +29,7 @@ use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::approval::{About, Approval, Verdict};
 use crate::attach::{Found, Stays};
-use crate::dialogs::{Content, Done, End, Entry, Exchange, Job, Step, now};
+use crate::dialogs::{self, Content, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Common, Start, Tools, Want, Wanted};
@@ -60,9 +61,11 @@ const ROOM_FOR_ROWS: u16 = 12;
 
 /// Something for a dialog from another thread.
 pub enum Update {
-    /// These three answer the question with this number.
+    /// These four answer the question with this number.
     Ready(u64, Box<Result<Start, String>>),
     Details(u64, Details),
+    /// Why the server did not describe the model.
+    NoDetails(u64, String),
     Models(u64, Result<Vec<Model>, String>),
     /// How much credit is left, from the request for it with this number.
     Balance(u64, Option<String>),
@@ -119,6 +122,8 @@ pub struct Dialog {
     want: Option<Want>,
     /// None if they are not known.
     details: Option<Details>,
+    /// Why not, if the server was asked.
+    no_details: Option<String>,
     /// How much credit is left, safe to show. None if it is not known.
     pub(super) balance: Option<String>,
     /// Counts the requests for it, as answers can be late.
@@ -134,6 +139,9 @@ pub struct Dialog {
     attached: Vec<Pending>,
     /// Its messages could not be written to a file.
     not_kept: bool,
+    /// The most that all images may have together, in bytes of base64. The same
+    /// for all dialogs.
+    most_images: usize,
     running: Option<Running>,
     /// The same for all dialogs.
     approval: Approval,
@@ -366,12 +374,21 @@ impl Dialog {
             return Vec::new();
         };
         let tools = question.tools != Tools::Off;
+        // All of them or none, as it was decided for this question.
+        let images = question.takes_images == Some(true);
+        let user = |exchange: &Exchange| Message::User {
+            text: exchange.sent_with_note(tools, images),
+            images: match images {
+                true => exchange.images().map(sent_image).collect(),
+                false => Vec::new(),
+            },
+        };
         let mut messages = Vec::new();
         for exchange in before {
             if !exchange.counts(tools) {
                 continue;
             }
-            messages.push(Message::user(exchange.sent_with_note(tools)));
+            messages.push(user(exchange));
             if tools {
                 let steps = exchange.steps.iter().filter(|step| step.sent);
                 messages.extend(steps.flat_map(step_messages));
@@ -385,7 +402,7 @@ impl Dialog {
                 calls: Vec::new(),
             });
         }
-        messages.push(Message::user(question.sent_with_note(tools)));
+        messages.push(user(question));
         messages.extend(question.steps.iter().flat_map(step_messages));
         messages
     }
@@ -431,13 +448,21 @@ impl Dialog {
                 fold(&mut parts, Show::Fold, told(note), false, &|| dim(note));
             }
             parts.push(part(Show::Plain, &exchange.question));
-            for attachment in &exchange.attached {
+            for (attachment, number) in exchange.numbered(exchange.takes_images == Some(true)) {
                 let row = format!("attached: {}", label(attachment));
+                let sent = || attachment.sent(number);
                 let inside = || match &attachment.content {
                     Content::Text(text) => dim(text),
-                    _ => dim(&attachment.sent()),
+                    Content::Image(image) => dim(&format!("{}\n{}", words::image(image), sent())),
+                    Content::Nothing => dim(&sent()),
                 };
                 fold(&mut parts, Show::Fold, row, false, &inside);
+            }
+            if exchange.takes_images == Some(false) {
+                let mut before = self.exchanges[..i].iter().rev();
+                if before.find_map(|e| e.takes_images) == Some(true) {
+                    parts.extend(dim(LEFT_OUT));
+                }
             }
             parts.push(part(Show::Name, &exchange.model));
             for step in &exchange.steps {
@@ -603,8 +628,16 @@ impl Dialog {
                 }
                 match running.tries.after(&failure, pause) {
                     Ok(pause) => return Next::Waits(failure.why, pause),
-                    Err(why) => {
+                    Err(mut why) => {
                         self.wrong_key = failure.again == Again::WithAnotherKey;
+                        // It may have closed the connection without a word.
+                        if exchange.takes_images == Some(true)
+                            && matches!(failure.again, Again::Later(_))
+                            && exchange.reply.is_empty()
+                            && exchange.thinking.is_empty()
+                        {
+                            why += TOO_LARGE;
+                        }
                         self.end(End::Failed(why));
                         return Next::Ended;
                     }
@@ -632,6 +665,13 @@ impl Dialog {
             (usage.is_some() || e.is_replied()).then_some(known)
         };
         self.exchanges.iter().rev().find_map(last)?
+    }
+}
+
+fn sent_image(image: &dialogs::Image) -> Image {
+    Image {
+        mime: image.format.mime(),
+        base64: Arc::clone(&image.base64),
     }
 }
 
@@ -774,6 +814,7 @@ impl App {
                 (e.kind, Some(wanted))
             }),
             details: None,
+            no_details: None,
             balance: None,
             balances: 0,
             question: 0,
@@ -782,6 +823,7 @@ impl App {
             exchanges,
             attached: Vec::new(),
             not_kept: self.dialogs.is_none(),
+            most_images: self.most_images,
             running: None,
             approval: self.approval,
             kept: Kept::default(),
@@ -807,6 +849,7 @@ impl App {
         let Some((want, number)) = self.new_question(id, |dialog| {
             dialog.start = None;
             dialog.details = None;
+            dialog.no_details = None;
             dialog.balance = None;
             dialog.balances += 1;
             dialog.want.clone()
@@ -818,8 +861,8 @@ impl App {
             let start = start.and_then(|folder| llm::start(&folder, want));
             send(Update::Ready(number, Box::new(start.clone())));
             let start = start.ok().filter(|start| !start.model.is_empty());
-            if let Some(Ok(details)) = start.map(|start| start.details()) {
-                send(Update::Details(number, details));
+            if let Some(start) = start {
+                send(described(&start, number));
             }
         });
     }
@@ -945,15 +988,12 @@ impl App {
             };
             start.model = model;
             dialog.details = None;
+            dialog.no_details = None;
             dialog.new_model = true;
             Some(start.clone())
         });
         if let Some((Some(start), number)) = asked {
-            self.in_background(id, move |send| {
-                if let Ok(details) = start.details() {
-                    send(Update::Details(number, details));
-                }
-            });
+            self.in_background(id, move |send| send(described(&start, number)));
         }
     }
 
@@ -1009,7 +1049,10 @@ impl App {
             return;
         };
         match update {
-            Update::Ready(number, _) | Update::Details(number, _) | Update::Models(number, _)
+            Update::Ready(number, _)
+            | Update::Details(number, _)
+            | Update::NoDetails(number, _)
+            | Update::Models(number, _)
                 if number != dialog.question => {}
             Update::Balance(number, _) if number != dialog.balances => {}
             Update::Balance(_, balance) => dialog.balance = balance,
@@ -1036,7 +1079,14 @@ impl App {
                     running.now_known(&details, &dialog.start);
                 }
                 dialog.details = Some(details);
+                dialog.no_details = None;
                 dialog.version += 1;
+            }
+            Update::NoDetails(_, why) => {
+                // What is known already still holds.
+                if dialog.details.is_none() {
+                    dialog.no_details = Some(why);
+                }
             }
             Update::Models(_, models) => {
                 if index == self.current && matches!(self.wait, Some(Wait::Models)) {
@@ -1204,6 +1254,13 @@ impl App {
             }
             question = notes::GO_ON.into();
         }
+        let takes_images = match dialog.has_images().then(|| dialog.takes_images()) {
+            Some(None) => {
+                self.ask_about_images(id);
+                return;
+            }
+            known => known.flatten(),
+        };
         let same = dialog.exchanges.last().map(|e| &e.model) == Some(&start.model);
         let system = if same {
             String::new()
@@ -1225,7 +1282,7 @@ impl App {
             tools,
             edits: start.edits || dialog.is_yolo(),
             yolo: dialog.is_yolo(),
-            takes_images: None,
+            takes_images,
             note: dialog.note().filter(|_| tools != Tools::Off),
             boxes,
             served: dialog.served(),
@@ -1286,10 +1343,34 @@ impl App {
         let Some(Ok(start)) = dialog.start.clone() else {
             return;
         };
+        self.in_background(id, move |send| send(described(&start, number)));
+    }
+
+    /// Says why a message with images is not sent yet. If the server did not
+    /// describe the model, asks it again.
+    fn ask_about_images(&mut self, id: Id) {
+        let folder = self.files.folder.clone();
+        let Some(dialog) = self.dialog(id) else {
+            return;
+        };
+        let Some(Ok(mut start)) = dialog.start.clone() else {
+            return;
+        };
+        let Some(why) = dialog.no_details.take() else {
+            let model = printable(&start.model);
+            self.notice = format!("not sent: still asking whether {model} takes images");
+            return;
+        };
+        // The user may have changed the key meanwhile.
+        dialog.wrong_key = true;
+        let number = dialog.question;
+        self.notice = format!("not sent: {}. Asking again", printable(&why));
         self.in_background(id, move |send| {
-            if let Ok(details) = start.details() {
-                send(Update::Details(number, details));
+            let want = Some((start.server.kind(), None));
+            if let Some(Ok(now)) = folder.map(|folder| llm::start(&folder, want)) {
+                start.server = now.server;
             }
+            send(described(&start, number));
         });
     }
 
@@ -1518,6 +1599,18 @@ impl App {
     }
 }
 
+/// Asks the server about the model. Waits for its answer.
+fn described(start: &Start, number: u64) -> Update {
+    match start.details() {
+        Ok(details) => Update::Details(number, details),
+        Err(why) => Update::NoDetails(number, why),
+    }
+}
+
+/// Below a question to a model without images, after one that takes them.
+const LEFT_OUT: &str = "[this model takes no images, so those of this dialog are not sent]";
+/// Follows why a request with images was given up.
+const TOO_LARGE: &str = " (the images may be too large: see image-mb in llm.toml)";
 const ONLY_IN_DIALOG: &str = "only in an LLM dialog";
 const STILL_ARRIVING: &str = "a reply is still arriving: wait for it, or stop it";
 

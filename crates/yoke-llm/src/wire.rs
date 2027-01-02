@@ -1,5 +1,6 @@
 //! What the servers send and expect.
 
+use std::fmt::Write;
 use std::iter;
 
 use serde_json::{Value, json};
@@ -28,17 +29,28 @@ pub fn path(kind: Kind) -> &'static str {
     }
 }
 
-pub fn body(request: &Request) -> Value {
+/// The body of a request. Each message becomes text before the next one is
+/// made, as images are large, and all would be in memory twice more.
+pub fn body(request: &Request) -> String {
     let kind = request.server.kind();
     let system = Some(&request.system).filter(|text| !text.is_empty());
     let system = system.map(|text| json!({ "role": "system", "content": text }));
     let messages = request.messages.iter().map(|m| message(kind, m));
-    let messages = system.into_iter().chain(messages);
-    let mut body = json!({
-        "model": request.model,
-        "messages": messages.collect::<Vec<_>>(),
-        "stream": true,
-    });
+    let mut body = String::from(r#"{"messages":["#);
+    for (i, message) in system.into_iter().chain(messages).enumerate() {
+        let comma = if i > 0 { "," } else { "" };
+        let _ = write!(body, "{comma}{message}");
+    }
+    body += "],";
+    // Without its first bracket.
+    body += &settings(request).to_string()[1..];
+    body
+}
+
+/// All of the body except the messages.
+fn settings(request: &Request) -> Value {
+    let kind = request.server.kind();
+    let mut body = json!({ "model": request.model, "stream": true });
     let think = request.think.as_deref();
     match kind {
         Kind::Ollama => {
@@ -133,8 +145,10 @@ fn add_images(kind: Kind, message: &mut Value, images: &[Image]) {
         Kind::DeepSeek => {
             let text = json!({ "type": "text", "text": message["content"].take() });
             let images = images.iter().map(|Image { mime, base64 }| {
-                let url = format!("data:{mime};base64,{base64}");
-                json!({ "type": "image_url", "image_url": { "url": url } })
+                let mut image = json!({ "type": "image_url", "image_url": {} });
+                // Inside the macro, it would be copied.
+                image["image_url"]["url"] = format!("data:{mime};base64,{base64}").into();
+                image
             });
             message["content"] = iter::once(text).chain(images).collect();
         }

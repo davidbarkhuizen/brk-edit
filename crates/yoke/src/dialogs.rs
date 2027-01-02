@@ -74,6 +74,15 @@ pub enum ImageFormat {
 
 names! { ImageFormat { Png: "png", Jpeg: "jpeg" } }
 
+impl ImageFormat {
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+}
+
 impl Attachment {
     pub fn text(name: String, text: String) -> Self {
         Self {
@@ -85,15 +94,24 @@ impl Attachment {
         }
     }
 
-    /// As the model gets it.
-    pub fn sent(&self) -> String {
+    pub fn image(&self) -> Option<&Image> {
+        match &self.content {
+            Content::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    /// As the model gets it. An image that goes with the message has a number.
+    pub fn sent(&self, number: Option<usize>) -> String {
         let Self { what, .. } = self;
         // A name with a line end could look like other text.
         let name = printable(&self.name);
         match (&self.content, self.note.as_deref()) {
             (Content::Text(text), _) => format!("{name}:\n{}", block("", text)),
-            // No image is sent yet.
-            (Content::Image(_), _) => format!("{name} ({what}): this model cannot see it"),
+            (Content::Image(_), _) => match number {
+                Some(number) => format!("{name}: image {number} of this message"),
+                None => format!("{name} ({what}): this model cannot see it"),
+            },
             (Content::Nothing, Some(NOT_KEPT)) => format!("{name} ({what}): {NOT_KEPT}"),
             (Content::Nothing, note) => {
                 let size = size(self.bytes);
@@ -161,7 +179,8 @@ pub struct Exchange {
     /// It was asked in yolo mode, so the three above and the toolboxes are not
     /// what the user has set.
     pub yolo: bool,
-    /// Whether the model takes images. None if the dialog had none.
+    /// Whether the model takes images, as it was when this was asked. It holds
+    /// for all images of the dialog. None if there were none.
     pub takes_images: Option<bool>,
     /// What yoke told the model before the question.
     pub note: Option<String>,
@@ -349,28 +368,46 @@ impl Exchange {
     }
 
     /// The question with what yoke says before it, which is about steps.
-    pub fn sent_with_note(&self, tools: bool) -> String {
+    /// `images` if they go with it.
+    pub fn sent_with_note(&self, tools: bool, images: bool) -> String {
         let note = self.note.as_deref().filter(|_| tools);
-        notes::before(note, self.sent())
+        notes::before(note, self.sent(images))
     }
 
     /// The question as the model gets it, after what is attached.
-    pub fn sent(&self) -> String {
+    pub fn sent(&self, images: bool) -> String {
         let mut sent = String::new();
-        for attachment in &self.attached {
-            sent += &format!("{}\n\n", attachment.sent());
+        for (attachment, number) in self.numbered(images) {
+            sent += &format!("{}\n\n", attachment.sent(number));
         }
         sent + &self.question
+    }
+
+    /// What is attached. Images have the number with which they are sent, if
+    /// they are.
+    pub fn numbered(&self, images: bool) -> impl Iterator<Item = (&Attachment, Option<usize>)> {
+        let mut count = 0;
+        self.attached.iter().map(move |attachment| {
+            let sent = images && attachment.image().is_some();
+            count += usize::from(sent);
+            (attachment, sent.then_some(count))
+        })
+    }
+
+    /// In the order in which they are sent.
+    pub fn images(&self) -> impl Iterator<Item = &Image> {
+        self.attached.iter().filter_map(Attachment::image)
+    }
+
+    /// Whether it is part of what is sent, or can be later.
+    pub fn stays(&self) -> bool {
+        self.end.is_none() || self.counts(true)
     }
 
     /// The line of the question, and one for each image.
     pub fn question_lines(&self) -> String {
         let attached = self.attached.iter().map(Attachment::to_json);
-        let images = self.attached.iter().filter_map(|a| match &a.content {
-            Content::Image(image) => Some(image),
-            _ => None,
-        });
-        let images = images.zip(1..).map(|(image, number)| {
+        let images = self.images().zip(1..).map(|(image, number)| {
             let line = json!({
                 "from": "image",
                 "number": number,
@@ -1173,7 +1210,7 @@ pub mod tests {
             .attached
             .push(Attachment::text("b.md".into(), text));
         assert_eq!(
-            exchange.sent_with_note(true),
+            exchange.sent_with_note(true, false),
             "[yoke: before]\n\na.rs, line 2:\n```\nx\n```\n\n\
              b.md:\n`````\n```\ncode\n````\n`````\n\nwhy?"
         );
@@ -1190,9 +1227,9 @@ pub mod tests {
                 content: Content::Nothing,
                 ..text.clone()
             };
-            let first = text.sent();
+            let first = text.sent(None);
             let first = first.strip_suffix("\n```\nx\n```").unwrap();
-            for sent in [first, &other.sent()] {
+            for sent in [first, &other.sent(None)] {
                 assert!(!sent.contains(end) && sent.starts_with("a:"), "{sent:?}");
                 assert_eq!(sent.lines().count(), 1, "{sent:?}");
             }
@@ -1279,7 +1316,7 @@ pub mod tests {
         assert_eq!(read.attached, expected.attached);
         assert_eq!(read.end, Some(End::Failed("no reply was kept".into())));
         assert!(
-            read.sent()
+            read.sent(false)
                 .contains("\n\nb.jpg (image): it was not kept\n\n")
         );
         keeper.0.send(Job::Close(1)).unwrap();
@@ -1305,7 +1342,7 @@ pub mod tests {
         one.attached[2].content = Content::Nothing;
         one.attached[2].note = Some("The image cannot be read.".into());
         assert_eq!(
-            one.sent(),
+            one.sent(false),
             "a.png (image): this model cannot see it\n\n\
              data.zip (zip, 3.1 MB): yoke did not send the content.\n\n\
              b.jpg (image, 410 KB): yoke did not send the content. The image cannot be read.\n\n\

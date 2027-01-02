@@ -298,7 +298,7 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | LLM-6 | The header shows the server, the model, thinking, how much of the context is used, and what is happening. It says `remote` if messages may leave the user's network |
 | LLM-7 | Dialogs are kept in the user's state folder, one file each, named by the time they began. They can be opened again and continued |
 | LLM-8 | **Clear LLM Dialog Logs** deletes them, after asking |
-| LLM-9 | The selection, the current file, any other file, or long text that is pasted can be attached to a message. Only what the user writes or attaches is sent, unless the user has turned on tools (TOOL-2) in that dialog |
+| LLM-9 | The selection, the current file, any other file, and long text or an image that is pasted can be attached to a message. Only what the user writes or attaches is sent, unless the user has turned on tools (TOOL-2) in that dialog |
 | LLM-10 | A reply can be copied, or opened in a tab of its own, where any part of it can be selected |
 | LLM-11 | The API key is never shown, logged, or written by yoke |
 | LLM-12 | yoke makes no network request until a dialog needs one |
@@ -317,42 +317,53 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 
 | ID | Requirement |
 |---|---|
-| ATT-1 | Files, and text that is pasted into the message box and has more than 2,000 characters or 20 lines, are attached to the message. Shorter text goes into the box. Files come by being dragged into the terminal, by `Ctrl+V` after copying them in another program, or by path, with **Attach File to LLM Dialog…**. Pasting anywhere else stays as it is |
+| ATT-1 | Files, images, and text that is pasted into the message box and has more than 2,000 characters or 20 lines, are attached to the message. Shorter text goes into the box. An image comes as a file, or by `Ctrl+V` after copying it in another program. Files come by being dragged into the terminal, by `Ctrl+V` after copying them in another program, or by path, with **Attach File to LLM Dialog…**. Pasting anywhere else stays as it is |
 | ATT-2 | Each attachment has a row above the box, with its name, type and size, and what the model will get. It also says in which folder a file outside the workspace is, and where a link leads, if there is room for a useful part of that. The last 4 are shown, and how many more there are. If the dialog has fewer than 12 rows, one line names them all |
 | ATT-3 | The model's server gets nothing of it before the message is sent |
 | ATT-4 | If the content, or a part of it, is not sent, the row says so and why, and the model is told too |
 | ATT-5 | Each attachment can be removed before sending: with a click on its `×`, with `Backspace` at the start of the box, which takes the last one, and with **Remove Attachment…** |
 | ATT-6 | What was attached by pasting can be put into the box as text instead, with **Put Attachment in Message Box**. For a file, that is its path. Undo takes the text out of the box again, and the attachment does not come back |
 | ATT-7 | `Ctrl+V`, the menu and the palette are enough. There is no default shortcut for attachments |
+| ATT-8 | Whether a model takes images is asked of its server, in the same way for all. If it does not, or the server answers without saying it, no image is sent. This is decided once for each question, when that is sent |
 | ATT-9 | The content of a file says what its type is. The name decides only whether a text is HTML, and whether a text with `%PDF-` in it is a PDF |
-| ATT-10 | Only regular files are read, of at most 50 MB, or 5 MB for HTML. The editor stays usable meanwhile |
+| ATT-10 | Only regular files are read, of at most 50 MB, or 5 MB for HTML and 20 MB for an image. An image has at most 40 million pixels. The editor stays usable meanwhile |
+| ATT-11 | An image is sent without its metadata, such as the place where it was taken |
 | ATT-12 | The dialog's file has all that was attached, as it is sent. It can be opened again and continued without the original files |
 | ATT-13 | **Clear LLM Dialog Logs** deletes attachments with their dialogs |
 | ATT-14 | It works over SSH, with the files of the machine where yoke runs |
 | ATT-15 | A late answer of the clipboard never pastes something older into the message box, and never goes to the cursor |
-| ATT-16 | The user can see all text that was sent: the row of an attachment in the messages opens |
+| ATT-16 | The user can see all text that was sent: the row of an attachment in the messages opens. For an image, it has the format and the size in pixels |
+| ATT-17 | How much all images of a dialog may have together is a setting, and the row of an image says how much is used |
 
 **Limits.** A message has at most 10 attachments, with at most 256 KB of text together. This counts for every way of attaching. What is over that is not attached, and does not go into the box either. yoke says so. Only the paths of too many files stay as text.
 
-**What the model gets of a file.** Its name, without the folder. Only a tab of the workspace, attached with **Attach Selection or File**, is named by its path there. Line ends and control characters in a name are replaced, so that it cannot look like other text. Text in UTF-8 is sent whole. Of a PDF and of HTML it gets the text, as the next paragraph says. Of anything else, such as an image or an archive, only the name, the type and the size are sent for now. A file is taken as it is on disk, without what is not saved in a tab.
+**What the model gets of a file.** Its name, without the folder. Only a tab of the workspace, attached with **Attach Selection or File**, is named by its path there. Line ends and control characters in a name are replaced, so that it cannot look like other text. Text in UTF-8 is sent whole. Of a PDF and of HTML it gets the text, as the next paragraph says. Images have a paragraph of their own. Of anything else, such as an archive, only the name, the type and the size are sent. A file is taken as it is on disk, without what is not saved in a tab.
 
 **PDF and HTML.** A tool server with the toolbox `pdf` turns them into text, with `read_pdf` and `read_html`. It gets the file as soon as it is attached, before the message is sent: the content, and the name without the folder. This happens only if `pdf` is `offer` or `open` in `llm.toml` at that moment, for the workspace that is open. Whether the tools of the dialog are on does not matter, as no model asks for it. The editor does not wait. The row says `reading …`, or `reading on NAME …` if the server is on another machine, for as long as the server needs. Removing the row or closing the dialog ends the call.
 
 The model gets the whole text, with the notes of the server before it, such as `[pages 1-5 of 12]`. The row shows the first note, if there is more than the one that every file has. A PDF whose text is over what is left of the 256 KB is cut. The text begins with `[cut off after … characters]` then, and the row says it too. HTML that is too long is refused. If the box is off, no server has it, or the server cannot read the file, a PDF gives only its name, type and size, and HTML its source. The row says why. The model is told that there is no text, but hears nothing about servers. HTML from a tab, with **Attach Selection or File**, is always sent as its source.
 
+**Images.** PNG, JPEG, GIF and WebP are known. An image is never sent as it is: yoke decodes it, turns it as its metadata say, makes it smaller if a side has more than 2048 pixels, and writes it again. An animation gives its first picture. A JPEG stays one, and anything else becomes a PNG. If that has over 1 MB and nobody can see through it, it becomes a JPEG too. Of a file that cannot be decoded, or has too many pixels, only the name, the type and the size are sent. The size of a file and its pixels are checked before decoding. An image from the clipboard has been decoded by then, so there the pixels are checked afterwards.
+
+An image is part of the dialog, whatever its model takes. A request has all images of the dialog, each with the question that it was attached to, or none. The model is told which is which, such as `a.png: image 1 of this message`, or that it cannot see them. So a later model that takes images gets all of them. If a model without images follows one that takes them, yoke says so below the question.
+
+While the server has not said whether the model takes images, a message stays in the box if there is an image in it or earlier in the dialog. If the server could not be asked, the row says so, and `Enter` asks again. What was decided for the last question counts until the server answers, if the server and the model are the same.
+
+All images of a dialog have at most 10 MB together, in the form in which they are sent. `image-mb` in `llm.toml` changes that, from 1 to 100. It counts from the next image, in open dialogs too. A lower number takes nothing out of a dialog. Images of a question that failed count only if they are in the box again.
+
 **Paths in a paste.** Terminals paste the path of a file that is dragged into them, so yoke cannot tell dragging from pasting. If what the terminal pastes into the message box is only absolute paths of files that are there and can be read, they are attached. Quotes, `\` and `file://` are understood. But a web page can make somebody copy another path than the one they saw. So a path stays text if a name in it begins with `.`, if Git ignores the file, or if it is below `/proc`, `/sys`, `/dev` or `/run`. This counts for the path as it was pasted, and for the real one behind links. yoke then names **Attach File**, which has no such rules. Neither have files that were copied in another program. A path that comes by `Ctrl+V` as text always stays text.
 
 **The API key.** The file with yoke's key is never attached, in no way: not by command, not from a tab, and not by pasting. This also holds through links. A pasted path to it stays text.
 
-**Slow disks.** Files are looked at and read on a thread of their own. If it takes more than a second to find out whether pasted paths are files, there is a row `paths → looking …`, and the editor can be used again. What turns out to be text after that stays a row, and never goes to the cursor. After 15 seconds, it counts as text. Reading may take 10 seconds for each file. Then it is given up, with those that were to be read after it. While a tool server works on a file, that clock stands still.
+**Slow disks.** Files are looked at and read on a thread of their own. If it takes more than a second to find out whether pasted paths are files, there is a row `paths → looking …`, and the editor can be used again. What turns out to be text after that stays a row, and never goes to the cursor. After 15 seconds, it counts as text. Reading may take 10 seconds for each file. Then it is given up, with those that were to be read after it. While a tool server works on a file, or yoke on an image, that clock stands still.
 
-**Closing.** A dialog with an attachment that was pasted counts as not sent, also if its box is empty: closing its tab and quitting ask first. Files and selections do not count, as they exist elsewhere. Unlike text in the box, an attachment that was not sent is not kept for recovery after a crash.
+**Closing.** A dialog with text or an image that was pasted counts as not sent, also if its box is empty: closing its tab and quitting ask first. Files and selections do not count, as they exist elsewhere. Unlike text in the box, an attachment that was not sent is not kept for recovery after a crash.
 
 **The share of the context.** Three characters are taken for one token. The row says `about 4%`, or `more than fits` if it and those above it need more than what is left. Without a known size of the context, it says nothing.
 
-**The clipboard of the message box.** `Ctrl+V` waits for the desktop for a second, and holds back what is typed meanwhile. After that there is a row `clipboard → reading …`, and the editor can be used again. What comes then is attached, also if it is short. Files that were copied in another program come first, and text only if there are none. Text is also attached if it comes in time when its box is not in front any more, or a question has come up. After 15 seconds, yoke gives up and says so. Removing the row, or closing the dialog, ends the wait too. While something is being read, `Enter` keeps the message. If the desktop has neither, yoke says `nothing to paste here`. It pastes what was copied in yoke itself only if there is no desktop to ask, as over SSH.
+**The clipboard of the message box.** `Ctrl+V` waits for the desktop for a second, and holds back what is typed meanwhile. After that there is a row `clipboard → reading …`, and the editor can be used again. What comes then is attached, also if it is short. Files that were copied in another program come first, then text, and an image only if there is neither. Text is also attached if it comes in time when its box is not in front any more, or a question has come up. After 15 seconds, yoke gives up and says so. Removing the row, or closing the dialog, ends the wait too. While something is being read, `Enter` keeps the message. If the desktop has none of these, yoke says `nothing to paste here`. It pastes what was copied in yoke itself only if there is no desktop to ask, as over SSH.
 
-The file has a line for each question, with its attachments. Each has its name, its type, its size, what became of it (`text`, `image` or `name only`), and a note if something is missing. An image has a line of its own after the question. If that line is missing, as after a power cut, the dialog still opens, and the model is told that the image was not kept. yoke does not attach images yet: the form is ready for them.
+The file has a line for each question, with its attachments. Each has its name, its type, its size, what became of it (`text`, `image` or `name only`), and a note if something is missing. An image has a line of its own after the question. If that line is missing, as after a power cut, the dialog still opens, and the model is told that the image was not kept.
 
 ### Interruptions
 
@@ -375,7 +386,7 @@ LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
 | LLM-47 | A failure that waiting cannot heal ends the round at once, and says why. After a wrong key, the key is read again for the next request |
 | LLM-48 | Of a reply that broke off, nothing is sent and no call is run |
 | LLM-49 | While yoke waits, the dialog says why, how often it has tried, and when it tries next. The user can try at once, or stop. The editor stays usable |
-| LLM-50 | Waiting has no end of its own, but after 5 replies in a row that broke off, yoke stops, as each may cost money |
+| LLM-50 | Waiting has no end of its own, but after 5 replies in a row that broke off, yoke stops, as each may cost money. A request with images also stops after 5 failures in a row once the server was reached, as the server may never take it. The message comes back to the box with its images, and yoke names `image-mb` if they may be too large |
 | LLM-51 | All servers are treated the same. `--ask` waits too, for up to 10 minutes |
 
 ### Reading the thinking
@@ -402,13 +413,13 @@ LLM-35 to LLM-40 are kept free for a proposal about the size of the context.
 |---|---|
 | LLM-23 | A dialog can be exported as one Markdown text, which opens in a tab of its own and can be saved from there, or as one HTML file, which is saved without a tab |
 | LLM-24 | An export has every question and reply in order, says who wrote what, and marks replies that were cut off, stopped or failed |
-| LLM-25 | Each format has two versions. The summary names attachments, with type and size, and tool calls, but has neither the texts of attachments, nor what tools found, nor thinking, nor the system prompt. The detail has all of these |
+| LLM-25 | Each format has two versions. The summary names attachments, with type and size, and tool calls, but has neither the texts of attachments, nor what tools found, nor thinking, nor the system prompt. The detail has all of these, and as HTML also the images. As Markdown it says that they are not included |
 | LLM-26 | It does not depend on what is folded on screen |
 | LLM-27 | No message can change how those after it are shown |
 | LLM-28 | HTML in a message is shown as text, and control characters are replaced as in copied text (LLM-15) |
 | LLM-29 | yoke adds nothing that says where the dialog was held: no address of a server, no path of the workspace |
 | LLM-30 | Exporting changes neither the dialog nor its file, and sends nothing |
-| LLM-31 | The HTML is a single file. It has no scripts, and showing it loads nothing from anywhere |
+| LLM-31 | The HTML is a single file. It has no scripts, and showing it loads nothing from anywhere. Attached images are in the file itself |
 | LLM-32 | The HTML can be read on narrow and wide screens, light and dark |
 | LLM-33 | Nothing that a message contains is lost in the HTML. What cannot be shown as meant, such as a formula or a diagram, is shown as its source |
 | LLM-34 | **Copy LLM Dialog** copies the text of the Markdown summary. While a reply arrives, it has what is there so far, marked as still arriving |
@@ -577,7 +588,7 @@ These are targets. [The checks](checks.md#quality-targets) have the measurements
 | Longest supported line | 10 MB on a single line, editable but exempt from the key press target |
 | Complete workspace search, 10,000 source files totalling 100 MB, already in the disk cache | under 500 ms |
 | CPU use when idle | about 0%; redraw only on change |
-| Release binary | under 10 MB |
+| Release binary | under 20 MB |
 
 The terminal adds its own delay, which the editor cannot control. Only changed cells are sent, which keeps the editor responsive over SSH.
 
