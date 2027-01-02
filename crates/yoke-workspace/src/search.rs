@@ -77,6 +77,8 @@ pub struct LineMatch {
     pub excerpt: String,
     /// The match within the excerpt.
     pub shown: Range<usize>,
+    /// The line has more text than the excerpt.
+    pub cut: bool,
     pub replacement: Option<String>,
 }
 
@@ -299,12 +301,13 @@ impl Search<'_> {
                 .collect();
             let from = rope.char_to_byte(rope.byte_to_char(start + from)) - start;
             let local = range.start - from..range.end - from;
-            let (excerpt, shown) = excerpt(&piece, local);
+            let (excerpt, shown, cut) = excerpt(&piece, local);
             LineMatch {
                 line,
                 range,
                 excerpt,
                 shown,
+                cut,
                 replacement: new,
             }
         });
@@ -335,23 +338,26 @@ impl Position {
         }
         self.counted = m.start;
         let range = m.start - self.line_start..m.end - self.line_start;
-        let (excerpt, shown) = excerpt(&text[self.line_start..], range.clone());
+        let (excerpt, shown, cut) = excerpt(&text[self.line_start..], range.clone());
         LineMatch {
             line: self.line,
             range,
             excerpt,
             shown,
+            cut,
             replacement: new,
         }
     }
 }
 
-/// The part of a line around a match, and where the match is in it.
-fn excerpt(line: &[u8], m: Range<usize>) -> (String, Range<usize>) {
+/// The part of a line around a match, where the match is in it, and whether the
+/// line has more.
+fn excerpt(line: &[u8], m: Range<usize>) -> (String, Range<usize>, bool) {
     let mut from = m.start.saturating_sub(BEFORE);
     while from < m.start && line[from] & 0xc0 == 0x80 {
         from += 1;
     }
+    let mut cut = from > 0;
     // Whitespace before the text says nothing here.
     if from == 0 {
         let blank = line.iter().take_while(|b| matches!(b, b' ' | b'\t'));
@@ -361,13 +367,14 @@ fn excerpt(line: &[u8], m: Range<usize>) -> (String, Range<usize>) {
     if let Some(end) = line[from..to].iter().position(|&b| b == b'\n') {
         to = from + end;
     }
+    cut |= !matches!(line[to..], [] | [b'\r'] | [b'\n', ..] | [b'\r', b'\n', ..]);
     let end = m.end.min(to);
     let before = String::from_utf8_lossy(&line[from..m.start]).into_owned();
     let middle = String::from_utf8_lossy(&line[m.start..end.max(m.start)]);
     let after = String::from_utf8_lossy(&line[end.max(m.start)..to.max(m.start)]);
     let shown = before.len()..before.len() + middle.len();
     let after = after.trim_end_matches(['\r', '\u{fffd}']);
-    (before + &middle + after, shown)
+    (before + &middle + after, shown, cut)
 }
 
 /// All replacements but those with these numbers.

@@ -76,7 +76,7 @@ fn files_are_listed_read_and_searched() {
         ".hidden (1 B)\nb.txt (17 B)\nempty (0 B)\nsrc/deep/a.rs (11 B)\n"
     );
     assert_eq!(
-        place.good("list_files", r#"{"folder":"./src/"}"#),
+        place.good("list_files", r#"{"path":"./src/"}"#),
         "src/deep/a.rs (11 B)\n"
     );
     let read = |arguments| place.good("read_file", arguments);
@@ -98,7 +98,7 @@ fn files_are_listed_read_and_searched() {
         "b.txt:3: Two two\n"
     );
     assert_eq!(
-        search(r#"{"pattern":"two","folder":"src"}"#),
+        search(r#"{"pattern":"two","path":"src"}"#),
         "src/deep/a.rs:1: fn two() {}\n"
     );
     assert_eq!(search(r#"{"pattern":"T.o"}"#), "[nothing found]\n");
@@ -170,11 +170,7 @@ fn a_call_that_makes_no_sense_is_explained() {
             r#"{"path":"folder"}"#,
             "folder is a folder: use list_files",
         ),
-        (
-            "list_files",
-            r#"{"folder":"a"}"#,
-            "a is a file, not a folder",
-        ),
+        ("list_files", r#"{"path":"a"}"#, "a is a file, not a folder"),
         (
             "search_files",
             r#"{"pattern":"x","regex":1}"#,
@@ -256,7 +252,7 @@ fn nothing_private_is_reached() {
     }
     for folder in ["target", ".git", "private", "..", "up", "/", "nowhere"] {
         let expected = format!("error: there are no files in {folder} in the workspace");
-        let folder = format!(r#""folder":"{folder}""#);
+        let folder = format!(r#""path":"{folder}""#);
         assert_eq!(place.bad("list_files", &format!("{{{folder}}}")), expected);
         let search = format!(r#"{{"pattern":"secret",{folder}}}"#);
         assert_eq!(place.bad("search_files", &search), expected);
@@ -297,7 +293,8 @@ fn long_results_are_cut_and_say_how_to_go_on() {
     assert_eq!(found.lines().count(), 101);
     assert!(found.ends_with(
         "long:100: line 100\n\
-         [the first 100 of 5000 lines. Use a longer pattern, or a folder]\n"
+         [the first 100 of 5000 lines. Use a longer pattern, or the path of a \
+         folder or file]\n"
     ));
 
     for i in 0..FILES {
@@ -310,9 +307,9 @@ fn long_results_are_cut_and_say_how_to_go_on() {
     assert_eq!(
         place.good("list_files", "{}"),
         "long (49 KB)\nmany/ (300 files)\none/ (1 file)\nwide (101 KB)\n\
-         [303 files in all. Use a folder to see what is in it]"
+         [303 files in all. Use the path of a folder to see what is in it]"
     );
-    let many = place.good("list_files", r#"{"folder":"many"}"#);
+    let many = place.good("list_files", r#"{"path":"many"}"#);
     assert_eq!(many.lines().count(), FILES);
     place.open.clear();
 }
@@ -371,24 +368,42 @@ fn a_search_says_what_it_left_out() {
     );
     // A single file.
     assert_eq!(
-        search(r#"{"pattern":"one","folder":"docs/a"}"#),
+        search(r#"{"pattern":"one","path":"docs/a"}"#),
         "docs/a:1: one\n"
     );
     assert_eq!(
-        search(r#"{"pattern":"one","folder":"docs/b.pdf"}"#),
+        search(r#"{"pattern":"one","path":"docs/b.pdf"}"#),
         "[nothing found]\n[not searched, as binary: docs/b.pdf]\n"
     );
     // A model that forgets to say that it is a regular expression.
-    let literal = search(r#"{"pattern":"one|two","folder":"docs/a"}"#);
-    assert!(literal.starts_with("[nothing found]\n[the pattern was taken literally"));
-    let regex = search(r#"{"pattern":"one|two","regex":true,"folder":"docs/a"}"#);
+    let again = "[nothing has this pattern literally, so it was taken as a regular expression]\n";
+    assert_eq!(
+        search(r#"{"pattern":"ONE|two","path":"docs/a"}"#),
+        format!("docs/a:1: one\ndocs/a:2: two\n{again}")
+    );
+    assert_eq!(
+        search(r#"{"pattern":"six|ten","path":"docs/a"}"#),
+        format!("[nothing found]\n{again}")
+    );
+    // It said that it is none, it cannot be one, or it is code or a table.
+    for arguments in [
+        r#"{"pattern":"one|two","regex":false,"path":"docs/a"}"#,
+        r#"{"pattern":"one|(two","path":"docs/a"}"#,
+        r#"{"pattern":"one || two","path":"docs/a"}"#,
+        r#"{"pattern":"| one | two |","path":"docs/a"}"#,
+    ] {
+        let literal = search(arguments);
+        let expected = "[nothing found]\n[the pattern was taken literally";
+        assert!(literal.starts_with(expected), "{arguments}: {literal}");
+    }
+    let regex = search(r#"{"pattern":"one|two","regex":true,"path":"docs/a"}"#);
     assert_eq!(regex, "docs/a:1: one\ndocs/a:2: two\n");
     assert_eq!(
-        search(r#"{"pattern":"six|ten","regex":true,"folder":"docs/a"}"#),
+        search(r#"{"pattern":"six|ten","regex":true,"path":"docs/a"}"#),
         "[nothing found]\n"
     );
     assert_eq!(
-        place.good("list_files", r#"{"folder":"docs"}"#),
+        place.good("list_files", r#"{"path":"docs"}"#),
         "docs/a (8 B)\ndocs/b.pdf (10 KB, binary)\ndocs/latin (6 B)\n"
     );
 
@@ -414,24 +429,27 @@ fn a_search_says_which_lines_have_more_matches() {
     };
     // What the line shows is not counted.
     let found = search(&files, r#"{"pattern":"one"}"#);
-    let (lines, note) = found.split_once("[only").unwrap();
+    let (lines, note) = found.split_once("[long").unwrap();
     assert_eq!(lines.lines().count(), 4);
     assert_eq!(
         note,
-        " the first match in a long line is shown: wide:2 (2 more), wide2:1 (1 more). Call \
-         read_file with first_line and first_character to see more of it]\n"
+        " lines are shown only in part. Call read_file with first_line to see all of one. Not \
+         shown are more matches in wide:2 (2 more), wide2:1 (1 more)]\n"
     );
     // One match that is longer than what is shown is no other one.
     let found = search(&files, r#"{"pattern":"z+","regex":true}"#);
-    assert!(!found.contains("[only"), "{found}");
+    assert!(
+        found.ends_with("first_line to see all of one]\n"),
+        "{found}"
+    );
+    // A line that is shown whole needs no note.
+    let found = search(&files[..1], r#"{"pattern":"one"}"#);
+    assert_eq!(found, "near:1: one one\n");
 
     let names: Vec<_> = (0..NAMED + 2).map(|i| format!("wide{i:02}")).collect();
     files = names.iter().map(|n| (&**n, format!("one{far}"))).collect();
     let found = search(&files, r#"{"pattern":"one"}"#);
-    assert!(
-        found.contains("wide09:1 (1 more) and 2 more. Call"),
-        "{found}"
-    );
+    assert!(found.contains("wide09:1 (1 more) and 2 more]"), "{found}");
 }
 
 #[test]
@@ -445,7 +463,7 @@ fn calls_have_short_labels() {
     };
     assert_eq!(label("list_files", ""), "list_files");
     assert_eq!(
-        label("search_files", r#"{"pattern":"a b","folder":"src"}"#),
+        label("search_files", r#"{"pattern":"a b","path":"src"}"#),
         "search_files \"a b\" src"
     );
     let read = |rest: &str| label("read_file", &format!(r#"{{"path":"a"{rest}}}"#));
@@ -1112,7 +1130,7 @@ fn a_file_that_is_only_in_a_tab_is_seen_like_any_other() {
         ".gitignore (7 B)\na.txt (4 B)\nc (4 B)\nnew/b.txt (8 B)\n"
     );
     assert_eq!(
-        place.good("list_files", r#"{"folder":"new"}"#),
+        place.good("list_files", r#"{"path":"new"}"#),
         "new/b.txt (8 B)\n"
     );
     assert_eq!(
@@ -1123,7 +1141,7 @@ fn a_file_that_is_only_in_a_tab_is_seen_like_any_other() {
         place.good("search_files", r#"{"pattern":"one"}"#),
         "a.txt:1: one\nc:1: one\nnew/b.txt:1: one two\n"
     );
-    let search = place.good("search_files", r#"{"pattern":"one","folder":"new"}"#);
+    let search = place.good("search_files", r#"{"pattern":"one","path":"new"}"#);
     assert_eq!(search, "new/b.txt:1: one two\n");
     place.good("edit_file", &edit("new/b.txt", "two", "three"));
     let error = place.bad("create_file", &whole("new/b.txt", "x"));
