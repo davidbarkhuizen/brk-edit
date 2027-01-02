@@ -5,7 +5,7 @@ Tool servers have toolboxes too. They are programs of their own, which you insta
 | | |
 |---|---|
 | `web` | Search the web, and fetch pages and PDF files |
-| `pdf` | Read PDF files in the workspace, also scanned ones, and HTML files as text |
+| `pdf` | Read PDF files in the workspace, also scanned ones, and HTML files as text. Also turns those into text that you [attach to a message](README.md#writing-and-waiting) |
 
 ```toml
 [toolboxes]
@@ -13,7 +13,7 @@ web = "offer"
 pdf = "offer"
 ```
 
-They are `off` until you write that in `llm.toml`, also in yolo mode. It counts for dialogs that begin afterwards. yoke finds a server that runs by itself, and needs no address.
+They are `off` until you write that in `llm.toml`, also in yolo mode. It counts for dialogs that begin afterwards, and at once for files that you attach. yoke finds a server that runs by itself, and needs no address.
 
 - **Each search and each address is shown whole, and sent only if you agree,** as for `external-llm`. In yolo mode nobody asks. What a model puts there can have something private in it, and so can the address of a page that seems harmless. Leave `web` off in workspaces with secrets
 - **What a page says is by a stranger.** It can be wrong, or mislead the model

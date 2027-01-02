@@ -318,14 +318,14 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 | ID | Requirement |
 |---|---|
 | ATT-1 | Files, and text that is pasted into the message box and has more than 2,000 characters or 20 lines, are attached to the message. Shorter text goes into the box. Files come by being dragged into the terminal, by `Ctrl+V` after copying them in another program, or by path, with **Attach File to LLM Dialog…**. Pasting anywhere else stays as it is |
-| ATT-2 | Each attachment has a row above the box, with its name, type and size, and what the model will get. It also says in which folder a file outside the workspace is, and where a link leads, if there is room. The last 4 are shown, and how many more there are. If the dialog has fewer than 12 rows, one line names them all |
+| ATT-2 | Each attachment has a row above the box, with its name, type and size, and what the model will get. It also says in which folder a file outside the workspace is, and where a link leads, if there is room for a useful part of that. The last 4 are shown, and how many more there are. If the dialog has fewer than 12 rows, one line names them all |
 | ATT-3 | The model's server gets nothing of it before the message is sent |
-| ATT-4 | If the content is not sent, the row says so and why, and the model is told too |
+| ATT-4 | If the content, or a part of it, is not sent, the row says so and why, and the model is told too |
 | ATT-5 | Each attachment can be removed before sending: with a click on its `×`, with `Backspace` at the start of the box, which takes the last one, and with **Remove Attachment…** |
 | ATT-6 | What was attached by pasting can be put into the box as text instead, with **Put Attachment in Message Box**. For a file, that is its path. Undo takes the text out of the box again, and the attachment does not come back |
 | ATT-7 | `Ctrl+V`, the menu and the palette are enough. There is no default shortcut for attachments |
-| ATT-9 | The content of a file says what its type is. The name decides only whether a text with `%PDF-` in it is a PDF |
-| ATT-10 | Only regular files are read, of at most 50 MB. The editor stays usable meanwhile |
+| ATT-9 | The content of a file says what its type is. The name decides only whether a text is HTML, and whether a text with `%PDF-` in it is a PDF |
+| ATT-10 | Only regular files are read, of at most 50 MB, or 5 MB for HTML. The editor stays usable meanwhile |
 | ATT-12 | The dialog's file has all that was attached, as it is sent. It can be opened again and continued without the original files |
 | ATT-13 | **Clear LLM Dialog Logs** deletes attachments with their dialogs |
 | ATT-14 | It works over SSH, with the files of the machine where yoke runs |
@@ -334,13 +334,17 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 
 **Limits.** A message has at most 10 attachments, with at most 256 KB of text together. This counts for every way of attaching. What is over that is not attached, and does not go into the box either. yoke says so. Only the paths of too many files stay as text.
 
-**What the model gets of a file.** Its name, without the folder. Only a tab of the workspace, attached with **Attach Selection or File**, is named by its path there. Line ends and control characters in a name are replaced, so that it cannot look like other text. Text in UTF-8 is sent whole. Of anything else, such as a PDF, an image or an archive, only the name, the type and the size are sent for now. A file is taken as it is on disk, without what is not saved in a tab.
+**What the model gets of a file.** Its name, without the folder. Only a tab of the workspace, attached with **Attach Selection or File**, is named by its path there. Line ends and control characters in a name are replaced, so that it cannot look like other text. Text in UTF-8 is sent whole. Of a PDF and of HTML it gets the text, as the next paragraph says. Of anything else, such as an image or an archive, only the name, the type and the size are sent for now. A file is taken as it is on disk, without what is not saved in a tab.
+
+**PDF and HTML.** A tool server with the toolbox `pdf` turns them into text, with `read_pdf` and `read_html`. It gets the file as soon as it is attached, before the message is sent: the content, and the name without the folder. This happens only if `pdf` is `offer` or `open` in `llm.toml` at that moment, for the workspace that is open. Whether the tools of the dialog are on does not matter, as no model asks for it. The editor does not wait. The row says `reading …`, or `reading on NAME …` if the server is on another machine, for as long as the server needs. Removing the row or closing the dialog ends the call.
+
+The model gets the whole text, with the notes of the server before it, such as `[pages 1-5 of 12]`. The row shows the first note, if there is more than the one that every file has. A PDF whose text is over what is left of the 256 KB is cut. The text begins with `[cut off after … characters]` then, and the row says it too. HTML that is too long is refused. If the box is off, no server has it, or the server cannot read the file, a PDF gives only its name, type and size, and HTML its source. The row says why. The model is told that there is no text, but hears nothing about servers. HTML from a tab, with **Attach Selection or File**, is always sent as its source.
 
 **Paths in a paste.** Terminals paste the path of a file that is dragged into them, so yoke cannot tell dragging from pasting. If what the terminal pastes into the message box is only absolute paths of files that are there and can be read, they are attached. Quotes, `\` and `file://` are understood. But a web page can make somebody copy another path than the one they saw. So a path stays text if a name in it begins with `.`, if Git ignores the file, or if it is below `/proc`, `/sys`, `/dev` or `/run`. This counts for the path as it was pasted, and for the real one behind links. yoke then names **Attach File**, which has no such rules. Neither have files that were copied in another program. A path that comes by `Ctrl+V` as text always stays text.
 
 **The API key.** The file with yoke's key is never attached, in no way: not by command, not from a tab, and not by pasting. This also holds through links. A pasted path to it stays text.
 
-**Slow disks.** Files are looked at and read on a thread of their own. If it takes more than a second to find out whether pasted paths are files, there is a row `paths → looking …`, and the editor can be used again. What turns out to be text after that stays a row, and never goes to the cursor. After 15 seconds, it counts as text. Reading may take 10 seconds for each file. Then it is given up, with those that were to be read after it.
+**Slow disks.** Files are looked at and read on a thread of their own. If it takes more than a second to find out whether pasted paths are files, there is a row `paths → looking …`, and the editor can be used again. What turns out to be text after that stays a row, and never goes to the cursor. After 15 seconds, it counts as text. Reading may take 10 seconds for each file. Then it is given up, with those that were to be read after it. While a tool server works on a file, that clock stands still.
 
 **Closing.** A dialog with an attachment that was pasted counts as not sent, also if its box is empty: closing its tab and quitting ask first. Files and selections do not count, as they exist elsewhere. Unlike text in the box, an attachment that was not sent is not kept for recovery after a crash.
 
@@ -516,7 +520,7 @@ A tool server is a program of its own that has tools for a model, such as [web-t
 | SRV-2 | A server says of each tool what it does with the user's data. If something is missing or unknown there, yoke does not offer the tool |
 | SRV-3 | yoke uses a server's tools only if the user has turned on their box. A server cannot turn on anything itself |
 | SRV-4 | A server can neither replace nor imitate a tool or box that yoke has, or that another server has |
-| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it, with their paths in the workspace |
+| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it, with their paths in the workspace, or a file that the user attached, with its name only |
 | SRV-6 | Only a client with the secret can use a server, and no web page can. yoke sends the secret only to a program of the user's |
 | SRV-7 | Each error has a code, and a text that the model may see |
 | SRV-8 | A call that changes something, or sends something to a third party, is never carried out twice because an answer was lost |

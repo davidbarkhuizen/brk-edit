@@ -2,21 +2,25 @@
 //! ways into them, and the clipboard for the box.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use yoke_core::{Selection, join, with_line_ends};
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use yoke_tui::{Taken, printable};
 
 use super::{Dialog, Update};
 use crate::app::{App, Focus, PASTE_WAIT, Wait, shown, shown_folder};
-use crate::attach::{self, Found, Stays, Way};
+use crate::attach::{self, Found, HTML_SOURCE, Stays, Way};
 use crate::config::expand;
 use crate::dialogs::{Attachment, Content};
 use crate::disk::Id;
 use crate::llm;
 use crate::prompt::{Action, Item, List, PathField, Prompt};
-use crate::tools;
+use crate::tools::servers::Trouble;
+use crate::tools::{self, Boxes, Servers};
 use crate::words::{count, label, size};
 
 /// A paste with more characters or lines than this becomes an attachment.
@@ -39,8 +43,12 @@ const SLOW: Duration = Duration::from_secs(14);
 /// How long reading one file may take.
 const FILE: Duration = Duration::from_secs(10);
 
-/// The most of a folder in a row, in characters.
-const PLACE: usize = 30;
+/// The most and the least of a folder in a row that is cut, in columns.
+const PLACE: usize = 31;
+const PLACE_LEAST: usize = 10;
+
+/// The toolbox with the tools that turn files into text.
+const TOOLBOX: &str = "pdf";
 
 const PASTED: &str = "pasted text";
 const CLIPBOARD: &str = "clipboard";
@@ -66,15 +74,47 @@ enum Origin {
         path: PathBuf,
         way: Way,
         /// What the row says about where it is.
-        place: String,
+        place: Option<Place>,
+        /// Why no tool has made text of it, as the user is told.
+        why: Option<String>,
     },
 }
 
+/// Where a file is, safe to show.
+#[derive(Clone)]
+pub struct Place {
+    /// How it is there, such as "in".
+    says: &'static str,
+    path: String,
+}
+
+impl Place {
+    /// The end of it, which says the most, in so many columns. Nothing if too
+    /// little would be seen.
+    pub fn within(&self, room: usize) -> String {
+        let Self { says, path } = self;
+        let room = room.saturating_sub(says.len() + " ( )".len()).min(PLACE);
+        if path.width() <= room {
+            return format!(" ({says} {path})");
+        }
+        if room < PLACE_LEAST {
+            return String::new();
+        }
+        let mut width = 1;
+        let hidden = path.char_indices().rev().find(|(_, c)| {
+            width += c.width().unwrap_or(0);
+            width > room
+        });
+        let end = hidden.map_or(0, |(at, c)| at + c.len_utf8());
+        format!(" ({says} …{})", &path[end..])
+    }
+}
+
 enum State {
-    /// It is given up then.
+    /// It is given up then. What a tool server does ends by itself.
     Reading {
         what: Reading,
-        until: Instant,
+        until: Option<Instant>,
     },
     Ready(Attachment),
 }
@@ -87,14 +127,31 @@ enum Reading {
     File {
         batch: u64,
         name: String,
+        /// The other machine on which that happens.
+        machine: Option<String>,
+        /// Ends with the row, and so with the dialog.
+        _stop: Stop,
     },
 }
 
+/// Tells the thread that reads a file to stop, when it is dropped.
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 impl Reading {
-    fn says(&self) -> &'static str {
+    fn says(&self) -> String {
         match self {
-            Self::Paths(_) => "looking …",
-            Self::Clipboard | Self::File { .. } => "reading …",
+            Self::Paths(_) => "looking …".into(),
+            Self::File {
+                machine: Some(machine),
+                ..
+            } => format!("reading on {} …", printable(machine)),
+            Self::Clipboard | Self::File { .. } => "reading …".into(),
         }
     }
 }
@@ -105,8 +162,10 @@ pub struct AttachedRow {
     pub name: String,
     /// What it is, and what the model gets.
     pub says: String,
-    /// Goes on with why that is not all, and where it is, if there is room.
+    /// Goes on with why that is not all.
     pub more: String,
+    /// Comes last, if there is room.
+    pub place: Option<Place>,
 }
 
 impl Pending {
@@ -169,10 +228,19 @@ impl Pending {
 
     fn until(&self) -> Option<Instant> {
         match self.state {
-            State::Reading { until, .. } => Some(until),
+            State::Reading { until, .. } => until,
             State::Ready(_) => None,
         }
     }
+
+    fn is_reading(&self) -> bool {
+        matches!(self.state, State::Reading { .. })
+    }
+}
+
+/// The bytes of text in all of them.
+fn text_in(all: &[Pending]) -> usize {
+    all.iter().map(|pending| pending.text().len()).sum()
 }
 
 /// Whether more can go with a message, or why not. Every way in asks this.
@@ -180,8 +248,7 @@ fn room(waiting: &[Pending], new: &[Pending], name: &str) -> Result<(), String> 
     if waiting.len() + new.len() > MOST {
         return Err(too_many());
     }
-    let bytes = |all: &[Pending]| all.iter().map(|p| p.text().len()).sum::<usize>();
-    let (before, more) = (bytes(waiting), bytes(new));
+    let (before, more) = (text_in(waiting), text_in(new));
     let most = size(LARGEST as u64);
     if more > LARGEST {
         Err(format!("not attached: {name} is over {most}"))
@@ -191,6 +258,18 @@ fn room(waiting: &[Pending], new: &[Pending], name: &str) -> Result<(), String> 
     } else {
         Ok(())
     }
+}
+
+/// Whether the user lets a tool server turn files into text, by the settings as
+/// they are now. What a model may use does not matter, as no model asks for it.
+fn may_convert(settings: Option<&Path>, workspace: Option<&Path>) -> Result<(), Trouble> {
+    let boxes = settings.map_or(Ok(Boxes::NONE), |s| llm::boxes(s, workspace));
+    let why = match boxes {
+        Ok(boxes) if boxes.state_named(TOOLBOX) != tools::State::Off => return Ok(()),
+        Ok(_) => format!("turn on the toolbox {TOOLBOX}"),
+        Err(why) => why,
+    };
+    Err(("there is no tool for it".into(), Some(why)))
 }
 
 fn too_many() -> String {
@@ -233,12 +312,15 @@ impl Dialog {
                 State::Reading { what, .. } => format!("→ {}", what.says()),
                 State::Ready(attachment) => {
                     let what = printable(&attachment.what);
-                    let size = size(attachment.bytes);
-                    let place = match &pending.origin {
-                        Origin::File { place, .. } => place,
-                        _ => "",
+                    let bytes = size(attachment.bytes);
+                    let why = match &pending.origin {
+                        Origin::File { why, .. } => why.as_ref(),
+                        _ => None,
                     };
-                    let says = match &attachment.content {
+                    if let Some(why) = why.or(attachment.note.as_ref()) {
+                        more = format!(": {}", printable(why.trim_end_matches('.')));
+                    }
+                    match &attachment.content {
                         Content::Text(text) => {
                             let lines = count(text.lines().count(), "line", "lines");
                             // The same estimate as for what tools find.
@@ -255,24 +337,34 @@ impl Dialog {
                                 }
                                 None => String::new(),
                             };
-                            format!("{what}, {lines}, {size} → as text{share}")
+                            match &*attachment.what {
+                                "text" => format!("{what}, {lines}, {bytes} → as text{share}"),
+                                HTML_SOURCE => {
+                                    format!("HTML, {lines}, {bytes} → as source{share}")
+                                }
+                                // A tool has made it, so its size is another one.
+                                _ => {
+                                    let made = size(text.len() as u64);
+                                    format!("{what}, {bytes} → as text, {made}{share}")
+                                }
+                            }
                         }
                         Content::Image(_) | Content::Nothing => {
-                            if let Some(note) = &attachment.note {
-                                more = format!(": {}", printable(note.trim_end_matches('.')));
-                            }
-                            format!("{what}, {size} → only name, type and size")
+                            format!("{what}, {bytes} → only name, type and size")
                         }
-                    };
-                    more += place;
-                    says
+                    }
                 }
+            };
+            let place = match &pending.origin {
+                Origin::File { place, .. } => place.clone(),
+                _ => None,
             };
             AttachedRow {
                 number: pending.number,
                 name: printable(pending.name()),
                 says,
                 more,
+                place,
             }
         };
         self.attached.iter().map(row).collect()
@@ -294,8 +386,8 @@ impl Dialog {
     }
 
     /// The name of what is still being read, safe to show.
-    pub(super) fn is_reading(&self) -> Option<String> {
-        let mut reading = self.attached.iter().filter(|p| p.until().is_some());
+    pub(in crate::app) fn is_reading(&self) -> Option<String> {
+        let mut reading = self.attached.iter().filter(|p| p.is_reading());
         reading.next().map(|pending| printable(pending.name()))
     }
 
@@ -306,6 +398,24 @@ impl Dialog {
 
     /// The next of these files is being read, and has all the time for itself.
     pub(super) fn reads(&mut self, files: u64) {
+        self.give_time(files, Some(Instant::now() + FILE));
+    }
+
+    /// A tool server has one of them now, and takes as long as it needs. The
+    /// others wait for it.
+    pub(super) fn converts(&mut self, files: u64, number: u64, on: Option<String>) {
+        self.give_time(files, None);
+        if let Some(place) = self.place(number)
+            && let State::Reading {
+                what: Reading::File { machine, .. },
+                ..
+            } = &mut self.attached[place].state
+        {
+            *machine = on;
+        }
+    }
+
+    fn give_time(&mut self, files: u64, time: Option<Instant>) {
         for row in &mut self.attached {
             if let State::Reading {
                 what: Reading::File { batch, .. },
@@ -313,7 +423,7 @@ impl Dialog {
             } = &mut row.state
                 && *batch == files
             {
-                *until = Instant::now() + FILE;
+                *until = time;
             }
         }
     }
@@ -538,7 +648,7 @@ impl App {
             }
         };
         if let Some((number, id, until, what)) = slow {
-            let until = until + SLOW;
+            let until = Some(until + SLOW);
             let row = Pending {
                 number,
                 origin: Origin::Elsewhere,
@@ -620,15 +730,18 @@ impl App {
         }
         self.last_id += 1;
         let batch = self.last_id;
-        let files: Vec<_> = (batch + 1..).zip(files).collect();
+        let stop = || Arc::new(AtomicBool::new(false));
+        let files = (batch + 1..).zip(files);
+        let files: Vec<_> = files.map(|(number, path)| (number, path, stop())).collect();
         self.last_id += files.len() as u64;
-        let until = Instant::now() + FILE;
-        let row = |(number, path): &(u64, PathBuf)| Pending {
+        let until = Some(Instant::now() + FILE);
+        let row = |(number, path, stop): &(u64, PathBuf, Arc<AtomicBool>)| Pending {
             number: *number,
             origin: Origin::File {
                 path: path.clone(),
                 way,
-                place: String::new(),
+                place: None,
+                why: None,
             },
             state: State::Reading {
                 what: Reading::File {
@@ -638,16 +751,31 @@ impl App {
                         .unwrap_or(path.as_os_str())
                         .to_string_lossy()
                         .into_owned(),
+                    machine: None,
+                    _stop: Stop(Arc::clone(stop)),
                 },
                 until,
             },
         };
         self.add_rows(id, place, files.iter().map(row).collect(), "")?;
         let key = self.key_file();
+        let settings = self.files.folder.clone();
+        let workspace = self.root();
+        // It gets nothing else of the user's, such as their address.
+        let servers = Servers {
+            folder: self.files.servers.clone(),
+            ..Servers::default()
+        };
         self.in_background(id, move |send| {
-            for (number, path) in files {
+            for (number, path, stop) in files {
                 send(Update::Reads(batch));
-                let read = attach::read(&path, way, key.as_deref());
+                let convert = |tool: &str, name: &str, bytes: &[u8]| {
+                    may_convert(settings.as_deref(), workspace.as_deref())?;
+                    send(Update::Converts(batch, number, None));
+                    let begins = |machine| send(Update::Converts(batch, number, machine));
+                    servers.convert((TOOLBOX, tool), name, bytes, &stop, begins)
+                };
+                let read = attach::read(&path, way, key.as_deref(), &convert);
                 send(Update::Read(number, Box::new(read)));
             }
         });
@@ -664,8 +792,21 @@ impl App {
         let result = match (found, row.origin) {
             (Ok(found), Origin::File { path, way, .. }) => {
                 let place = self.place_shown(&path, &found.real);
-                let origin = Origin::File { path, way, place };
-                let new = Pending::ready(number, origin, found.attachment);
+                let waiting = self.dialog(id).map_or(0, |d| text_in(&d.attached));
+                let why = found.why.clone();
+                let origin = Origin::File {
+                    path,
+                    way,
+                    place,
+                    why,
+                };
+                let attachment = found.within(LARGEST.saturating_sub(waiting));
+                // The file itself can be small.
+                let name = match &*attachment.what {
+                    "PDF" | "HTML" => format!("the text of {name}"),
+                    _ => name,
+                };
+                let new = Pending::ready(number, origin, attachment);
                 self.add_rows(id, at, vec![new], &name)
             }
             (Ok(_), _) => Ok(()),
@@ -675,19 +816,15 @@ impl App {
     }
 
     /// Where a file is, if the user may not expect it there. Safe to show.
-    fn place_shown(&self, given: &Path, real: &Path) -> String {
-        let (says, place) = if given != real {
+    fn place_shown(&self, given: &Path, real: &Path) -> Option<Place> {
+        let (says, path) = if given != real {
             ("leads to", shown(real))
         } else if given.starts_with(self.workspace_folder()) {
-            return String::new();
+            return None;
         } else {
             ("in", given.parent().map(shown).unwrap_or_default())
         };
-        // The end says the most.
-        let hidden = place.chars().count().saturating_sub(PLACE);
-        let end: String = place.chars().skip(hidden).collect();
-        let cut = if hidden > 0 { "…" } else { "" };
-        format!(" ({says} {cut}{end})")
+        Some(Place { says, path })
     }
 
     // ---- attaching and removing ----

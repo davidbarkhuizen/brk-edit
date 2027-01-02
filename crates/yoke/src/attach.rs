@@ -13,9 +13,17 @@ use std::{fs, io};
 use yoke_workspace::{LoadError, Rules, glance};
 
 use crate::dialogs::{Attachment, Content};
+use crate::tools::servers::Trouble;
 
 /// The largest file that is read, in bytes.
 const LARGEST: u64 = 50_000_000;
+const LARGEST_HTML: u64 = 5_000_000;
+
+/// The least room for the text of a PDF that is cut, in bytes.
+const LEAST: usize = 1_000;
+
+/// What an HTML file is that no tool has turned into text.
+pub const HTML_SOURCE: &str = "HTML source";
 
 /// The longest path on Linux, in bytes.
 const LONGEST: usize = 4_096;
@@ -58,9 +66,17 @@ pub enum Stays {
     TooMany,
 }
 
+/// Turns a file into text, with a tool of this name. Gets the name of the file
+/// and its content, and returns notes too.
+pub type Convert<'a> = &'a dyn Fn(&str, &str, &[u8]) -> Result<(String, Vec<String>), Trouble>;
+
 /// A file that was read.
 pub struct Found {
-    pub attachment: Attachment,
+    attachment: Attachment,
+    /// What a tool says about its text.
+    notes: Vec<String>,
+    /// Why a tool has made no text of it, for the user alone.
+    pub why: Option<String>,
     /// Where it is, behind all links.
     pub real: PathBuf,
 }
@@ -240,7 +256,7 @@ fn cannot(error: &io::Error) -> String {
 
 /// Reads a file to attach it, or says why not, in words that follow its name.
 /// `key` is where yoke's API key would be.
-pub fn read(path: &Path, way: Way, key: Option<&Path>) -> Result<Found, String> {
+pub fn read(path: &Path, way: Way, key: Option<&Path>, convert: Convert) -> Result<Found, String> {
     let real = regular(path)?;
     if is_key(&real, key) {
         return Err(IS_KEY.into());
@@ -260,52 +276,145 @@ pub fn read(path: &Path, way: Way, key: Option<&Path>) -> Result<Found, String> 
     }
     // The model does not get to know the folder.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let attachment = attachment(name.into_owned(), bytes);
-    Ok(Found { attachment, real })
+    found(name.into_owned(), real, bytes, convert)
 }
 
-/// What the model gets. The content says what it is, and not the name.
-fn attachment(name: String, bytes: Vec<u8>) -> Attachment {
+/// What the model gets. The content says what it is. The name only decides
+/// about text.
+fn found(name: String, real: PathBuf, bytes: Vec<u8>, convert: Convert) -> Result<Found, String> {
     let size = bytes.len() as u64;
     let start = &bytes[..bytes.len().min(1_024)];
     let has_mark = start.windows(5).any(|part| part == b"%PDF-");
     let is_image = is_image(&bytes);
-    let text = String::from_utf8(bytes).ok();
-    let text = text.filter(|text| !text.contains('\0'));
-    let (what, content, note) = match text {
-        // Source code can have that mark in it too.
-        Some(_) if has_mark && ending(&name).as_deref() == Some("pdf") => pdf(),
-        Some(mut text) => {
-            if text.starts_with(BOM) {
-                text.drain(..BOM.len());
-            }
-            ("text".into(), Content::Text(text), None)
+    let ending = ending(&name);
+    let text = match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => Ok(text),
+        Ok(text) => Err(text.into_bytes()),
+        Err(error) => Err(error.into_bytes()),
+    };
+    let with = |tool: &str, bytes: &[u8]| {
+        let (text, notes) = convert(tool, &name, bytes)?;
+        if text.trim().is_empty() {
+            return Err(("there is no text in it".to_owned(), None));
         }
-        None if has_mark => pdf(),
-        None if is_image => only_name("image", "yoke cannot send images."),
-        None => {
-            let ending = ending(&name).filter(|ending| !KNOWN.contains(&ending.as_str()));
+        Ok((text, notes))
+    };
+    let pdf = |bytes: &[u8]| match with("read_pdf", bytes) {
+        Ok(text) => Sent::converted("PDF", text),
+        Err(trouble) => Sent::not_converted("PDF", Content::Nothing, trouble),
+    };
+    let sent = match text {
+        // Source code can have that mark in it too.
+        Ok(text) if has_mark && ending.as_deref() == Some("pdf") => pdf(text.as_bytes()),
+        Ok(text) if matches!(ending.as_deref(), Some("html" | "htm")) => {
+            if size > LARGEST_HTML {
+                return Err(format!("is over {} MB", LARGEST_HTML / 1_000_000));
+            }
+            match with("read_html", text.as_bytes()) {
+                Ok(text) => Sent::converted("HTML", text),
+                Err(trouble) => Sent::not_converted(HTML_SOURCE, whole(text), trouble),
+            }
+        }
+        Ok(text) => Sent::new("text", whole(text), None),
+        Err(bytes) if has_mark => pdf(&bytes),
+        Err(_) if is_image => Sent::only_name("image", "yoke cannot send images."),
+        Err(_) => {
+            let ending = ending.filter(|ending| !KNOWN.contains(&ending.as_str()));
             let what = ending.as_deref().unwrap_or("binary");
-            only_name(what, "yoke can only send text in UTF-8.")
+            Sent::only_name(what, "yoke can only send text in UTF-8.")
         }
     };
-    Attachment {
-        name,
-        what,
-        bytes: size,
-        content,
-        note: note.map(str::to_owned),
+    Ok(Found {
+        attachment: Attachment {
+            name,
+            what: sent.what,
+            bytes: size,
+            content: sent.content,
+            note: sent.note,
+        },
+        notes: sent.notes,
+        why: sent.why,
+        real,
+    })
+}
+
+fn whole(mut text: String) -> Content {
+    if text.starts_with(BOM) {
+        text.drain(..BOM.len());
+    }
+    Content::Text(text)
+}
+
+/// What is sent of a file, as in `Attachment` and `Found`.
+struct Sent {
+    what: String,
+    content: Content,
+    note: Option<String>,
+    notes: Vec<String>,
+    why: Option<String>,
+}
+
+impl Sent {
+    fn new(what: &str, content: Content, note: Option<String>) -> Self {
+        Self {
+            what: what.into(),
+            content,
+            note,
+            notes: Vec::new(),
+            why: None,
+        }
+    }
+
+    fn only_name(what: &str, why: &str) -> Self {
+        Self::new(what, Content::Nothing, Some(why.into()))
+    }
+
+    fn converted(what: &str, (text, notes): (String, Vec<String>)) -> Self {
+        Self {
+            notes,
+            ..Self::new(what, Content::Text(text), None)
+        }
+    }
+
+    /// The model hears less than the user, who may be told about servers.
+    fn not_converted(what: &str, content: Content, (error, why): Trouble) -> Self {
+        let error = error.trim_end_matches('.');
+        let note = format!("It could not be read as text: {error}.");
+        Self {
+            why: Some(why.unwrap_or_else(|| error.into())),
+            ..Self::new(what, content, Some(note))
+        }
     }
 }
 
-type Sent = (String, Content, Option<&'static str>);
-
-fn pdf() -> Sent {
-    only_name("PDF", "yoke cannot read PDF files.")
-}
-
-fn only_name(what: &str, why: &'static str) -> Sent {
-    (what.into(), Content::Nothing, Some(why))
+impl Found {
+    /// What is attached, with the notes of a tool before its text. Text from a
+    /// PDF is cut, so that all of it has at most so many bytes.
+    pub fn within(self, most: usize) -> Attachment {
+        let mut attachment = self.attachment;
+        let Content::Text(text) = &mut attachment.content else {
+            return attachment;
+        };
+        if self.notes.is_empty() && attachment.what != "PDF" {
+            return attachment;
+        }
+        let line = |note: &str| format!("[{note}]\n");
+        let mut before: String = self.notes.iter().map(|note| line(note)).collect();
+        // The last one is there for every file, and says nothing about this one.
+        let first = self.notes.first().filter(|_| self.notes.len() > 1).cloned();
+        let mut for_row: Vec<_> = first.into_iter().collect();
+        if attachment.what == "PDF" && before.len() + text.len() > most && most >= LEAST {
+            // Enough for the line about it too.
+            let room = most.saturating_sub(before.len() + 60);
+            text.truncate(text.floor_char_boundary(room));
+            let cut = format!("cut off after {} characters", text.chars().count());
+            before.insert_str(0, &line(&cut));
+            for_row.insert(0, cut);
+        }
+        text.insert_str(0, &before);
+        attachment.note = (!for_row.is_empty()).then(|| for_row.join("; "));
+        attachment
+    }
 }
 
 /// Endings of what is known by its content. Another file with one of these is

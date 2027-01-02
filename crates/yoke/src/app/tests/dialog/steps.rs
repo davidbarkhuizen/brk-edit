@@ -167,7 +167,7 @@ impl Run {
         self.wait("call", |_| fake.calls.try_recv().ok())
     }
 
-    fn quiet(&mut self) {
+    pub(super) fn quiet(&mut self) {
         let end = Instant::now() + Duration::from_millis(100);
         while Instant::now() < end {
             if let Ok(message) = self.messages.recv_timeout(Duration::from_millis(5)) {

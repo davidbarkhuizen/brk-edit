@@ -62,7 +62,7 @@ yoke keeps what must not be left to a server: it asks the user, reads the files,
 
 ## Attaching files
 
-`attach.rs` decides what is a path in a paste, whether a mere paste may attach it, and what the model gets of a file. It knows neither the dialog nor the screen, and runs on a thread. `app/dialog/attached.rs` has the rows, and how long each wait may take. What is read carries the number of its row, so an answer without a row is dropped. A file is opened without waiting, and the open file is asked whether it is a regular one.
+`attach.rs` decides what is a path in a paste, whether a mere paste may attach it, and what the model gets of a file. It knows neither the dialog nor the screen, and runs on a thread. `app/dialog/attached.rs` has the rows, and how long each wait may take. What is read carries the number of its row, so an answer without a row is dropped. A PDF or HTML file goes from that thread to a tool server, with `Servers::convert`. Each row holds a flag that is raised when the row is dropped, so removing it or closing the dialog also stops the call. `convert` takes only a tool that reads a file and does nothing else, as nobody is asked. Why no server could be used is for the row, and not for the model. A file is opened without waiting, and the open file is asked whether it is a regular one.
 
 ## Dependencies
 

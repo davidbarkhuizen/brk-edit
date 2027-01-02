@@ -141,7 +141,7 @@ impl Boxes {
         }
     }
 
-    fn state_named(&self, name: &str) -> State {
+    pub fn state_named(&self, name: &str) -> State {
         match Toolbox::named(name) {
             Some(toolbox) => self.state(toolbox),
             None => self.others.get(name).copied().unwrap_or_default(),

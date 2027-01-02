@@ -358,8 +358,12 @@ fn draw_attached(
     for (row, y) in shown.iter().zip(y..area.bottom()) {
         let name = shortened(&row.name, names);
         let gap = " ".repeat(names - name.width() + 2);
+        let room = room.saturating_sub(names);
         let says = format!("{}{}", row.says, row.more);
-        let says = shortened(&says, room.saturating_sub(names));
+        let mut says = shortened(&says, room);
+        if let Some(place) = &row.place {
+            says += &place.within(room.saturating_sub(says.width()));
+        }
         let line = line_at(area, y);
         fill(screen, line, "", theme.text);
         let text = Rect {

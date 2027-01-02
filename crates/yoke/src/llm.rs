@@ -28,7 +28,7 @@ use crate::notes;
 use crate::round::Round;
 use crate::system;
 use crate::tools::servers::Programs;
-use crate::tools::{self, Allowed, Asking, Asks, Known, Limit, Outcome, Servers, Workspace};
+use crate::tools::{self, Allowed, Asking, Asks, Boxes, Known, Limit, Outcome, Servers, Workspace};
 use crate::tries::{self, Tries};
 use crate::words::{kept, like_a_key, names};
 
@@ -390,7 +390,8 @@ time = \"offer\"
 # web-tool-service has:
 # Search the web and fetch pages. You see and agree to each search and address
 # web = \"off\"
-# Read the text of PDFs in the workspace
+# Read PDF and HTML files as text: those in the workspace, and with offer or
+# open also those that you attach to a message
 # pdf = \"off\"
 
 # Other states for a workspace, or for all below a folder
@@ -577,6 +578,11 @@ impl Drop for EndsContexts {
     fn drop(&mut self) {
         tools::servers::finish(&self.0.end());
     }
+}
+
+/// The toolboxes for a workspace, as the settings are now.
+pub fn boxes(folder: &Path, workspace: Option<&Path>) -> Result<Boxes, String> {
+    Settings::read(folder).map(|settings| settings.toolboxes.boxes(workspace))
 }
 
 /// Where the API key is, in the folder of the settings.

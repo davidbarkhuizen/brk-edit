@@ -26,7 +26,7 @@ A **tool server** is a program of its own that has tools for a language model, o
 | SRV-2 | A server says of each tool what it does with the user's data. If something is missing or unknown there, yoke does not offer the tool |
 | SRV-3 | yoke uses a server's tools only if the user has turned on their box. A server cannot turn on anything itself |
 | SRV-4 | A server can neither replace nor imitate a tool or box that yoke has, or that another server has |
-| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it, with their paths in the workspace |
+| SRV-5 | yoke alone asks the user, reads the workspace, and cuts results. A server gets only the arguments of a call and the files named in it, with their paths in the workspace, or a file that the user attached, with its name only |
 | SRV-6 | Only a client with the secret can use a server, and no web page can |
 | SRV-7 | Each error has a code, and a text that the model may see |
 | SRV-8 | A call that changes something, or sends something to a third party, is never carried out twice because an answer was lost |
@@ -169,6 +169,7 @@ If the server does not run, the box is left out, and the header says `web: no se
 | `text` | What the model gets, as plain text or Markdown. All of it, at most 1,000,000 characters |
 | `source` | Where it comes from, at most 1,000 characters, so that the model can cite it. Optional |
 | `notes` | What the model has to know about the result: what was cut off or failed. Short. Optional |
+| `more` | How the model gets the rest, by another call: `Call read_pdf again with first_page 6 for more`. It is not in `notes`, as it means nothing for a file that the user attached. Optional |
 | `data` | Anything, for other clients. yoke ignores it. Optional |
 
 **Files.** In the place of a path, the server gets the content:
@@ -181,6 +182,8 @@ If the server does not run, the box is left out, and the header says `web: no se
 
 It is the path of the real file, also if the model has named it in another way, or through a link. Nothing above the workspace folder is in it, and neither is the name of that folder. What is not UTF-8 in it is replaced by `U+FFFD`. A file can have 50 MB.
 
+**A file that the user attaches to a message** goes to `read_pdf` or `read_html` in the same way, if the toolbox `pdf` is not off in `llm.toml`. `path` is then the name alone, and the call has no other argument and no `email`. No model asks for it, so yoke does it as soon as the file is attached, and nobody is asked. So a tool gets such a file only if it takes one file, sends nothing to others, runs no programs and keeps no state. yoke uses the whole text and the `notes`, and leaves out `more`. Removing the attachment closes the connection.
+
 **yoke makes the result for the model** in the same way for all servers:
 
 ```
@@ -192,7 +195,7 @@ It is the path of the real file, also if the model has named it in another way, 
 …
 ```
 
-The line about a stranger is there only for `stranger`. What yoke and the server say comes first, and the text last. Otherwise a page could end with a line that looks like one of theirs.
+`more` is a line of its own after the notes. The line about a stranger is there only for `stranger`. What yoke and the server say comes first, and the text last. Otherwise a page could end with a line that looks like one of theirs.
 
 **Long results are yoke's task.** yoke adds an argument, `first_character`, to every tool of a server, and keeps the last 10 long results of a dialog in memory. Going on reads from there: nothing is sent, and nobody is asked. If the result is not there any more, the model is told to call the tool anew. A server so never has to cut or to remember, and may not have an argument of that name.
 
