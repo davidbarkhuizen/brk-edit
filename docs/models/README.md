@@ -24,6 +24,8 @@ The row at the top names the server and the model. It says `remote` if messages 
 
 **Attach Selection or File to LLM Dialog**, in the palette, takes what is selected in a file, or all of it, as it is in the tab. Use it in the file, or in the dialog for the file that you were in last.
 
+**To attach any other file,** drag it into the terminal, or copy it in your file manager and press `Ctrl+V` in the box. Or run **Attach File to LLM Dialog…**, from the palette or the menu of the right button, and type its path. Over SSH, this is the way, and it means the files of the machine where yoke runs. The model gets the name without the folder, and the text. Of a PDF, an image or anything else that is not text in UTF-8, it gets only name, type and size for now. A file that is hidden or that Git ignores cannot be dragged in: its path stays text. Attach it with the command.
+
 **Long text that you paste into the box is attached too,** if it has more than 20 lines or 2,000 characters. To have it in the box, run **Put Attachment in Message Box**, from the palette or the menu of the right button.
 
 What is attached has a row above the box and goes with the next message. The row says what the model will get, and about how much of the context that needs. To remove an attachment, click on its `×`, press `Backspace` at the start of the box for the last one, or run **Remove Attachment…**. A message can have 10 attachments with 256 KB of text together. After sending, click on the row of an attachment in the messages to see its text.

@@ -65,6 +65,7 @@ pub enum Command {
     LlmSettings,
     ShowSystem,
     Attach,
+    AttachFile,
     RemoveAttachment,
     PutAttachment,
     CopyReply,
@@ -407,6 +408,12 @@ pub const COMMANDS: &[Entry] = &[
         C::Attach,
         "attach",
         "Attach Selection or File to LLM Dialog",
+        &[],
+    ),
+    entry(
+        C::AttachFile,
+        "attach-file",
+        "Attach File to LLM Dialog…",
         &[],
     ),
     entry(

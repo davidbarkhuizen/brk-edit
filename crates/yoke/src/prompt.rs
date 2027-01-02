@@ -79,6 +79,8 @@ pub enum Prompt {
     SaveAs(Id, PathField),
     /// Asks where to save this text, which has no tab.
     ExportTo(Rope, PathField),
+    /// Asks for a file to attach in this dialog.
+    Attach(Id, PathField),
     Line(Field),
     Find(FindBar),
     Name(Naming, Field),
@@ -99,6 +101,7 @@ impl Prompt {
             Self::Open(path)
             | Self::SaveAs(_, path)
             | Self::ExportTo(_, path)
+            | Self::Attach(_, path)
             | Self::Move(_, path) => Some(path),
             Self::Line(_)
             | Self::Find(_)

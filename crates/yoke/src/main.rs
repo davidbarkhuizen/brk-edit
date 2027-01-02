@@ -1,5 +1,6 @@
 mod app;
 mod approval;
+mod attach;
 mod command;
 mod config;
 mod dialogs;

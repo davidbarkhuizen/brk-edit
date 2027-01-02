@@ -27,6 +27,7 @@ use self::steps::Running;
 use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::approval::{About, Approval, Verdict};
+use crate::attach::{Found, Stays};
 use crate::dialogs::{Content, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
@@ -88,6 +89,12 @@ pub enum Update {
     Server(u64, Option<Server>),
     Notice(&'static str),
     Sheet(Sheet),
+    /// Which files a paste with this number is, or why it stays text.
+    Looked(u64, Result<Vec<PathBuf>, Stays>),
+    /// One of the files with this number is being read now.
+    Reads(u64),
+    /// The file of the row with this number, or why there is none.
+    Read(u64, Box<Result<Found, String>>),
 }
 
 /// What a part of a reply leads to.
@@ -1041,6 +1048,9 @@ impl App {
                 dialog.page.show(sheet, true);
                 dialog.follow();
             }
+            Update::Looked(number, files) => self.looked(number, files),
+            Update::Reads(files) => dialog.reads(files),
+            Update::Read(number, found) => self.file_read(number, *found),
             Update::Notice(notice) => {
                 if index == self.current {
                     self.notice = notice.into();

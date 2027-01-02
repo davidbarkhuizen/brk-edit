@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use ignore::{IncrementalIgnore, WalkBuilder, WalkState};
 use yoke_core::{Query, Replacement, Rope, find_all, replace_all};
 
-use crate::file::{BOM, Fingerprint, LoadError, SaveError, is_binary, load, read, save};
+use crate::file::{BOM, Fingerprint, LARGEST, LoadError, SaveError, is_binary, load, read, save};
 use crate::recovery::Store;
 
 /// More matches than this are of no use in a list.
@@ -241,7 +241,7 @@ impl Search<'_> {
 
     /// None if the file is binary.
     fn file(&self, path: &Path) -> Result<Option<(FileMatches, bool)>, LoadError> {
-        let (meta, bytes) = read(path)?;
+        let (meta, bytes) = read(path, LARGEST)?;
         if is_binary(&bytes) {
             return Ok(None);
         }

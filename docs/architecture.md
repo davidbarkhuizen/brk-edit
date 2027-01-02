@@ -60,6 +60,10 @@ Tools that need more than the workspace are not in yoke, but in [servers of thei
 
 yoke keeps what must not be left to a server: it asks the user, reads the files, cuts long results, and marks what is by a stranger. `tools/servers/info.rs` decides what of a server is offered, and `tools/servers.rs` finds and calls it. `tools/servers/contexts.rs` is for servers that keep a state for a dialog: a thread of its own makes, repeats, stops and ends it, so the interface never waits. Only quitting does, for half a second at most. `tools/servers/programs.rs` has where programs of a model may run. It is checked there before each call, whatever the dialog has asked. A server says itself what a tool does with data. yoke cannot check that, so a server is trusted like any program that the user installs, but only its boxes that the user turned on.
 
+## Attaching files
+
+`attach.rs` decides what is a path in a paste, whether a mere paste may attach it, and what the model gets of a file. It knows neither the dialog nor the screen, and runs on a thread. `app/dialog/attached.rs` has the rows, and how long each wait may take. What is read carries the number of its row, so an answer without a row is dropped. A file is opened without waiting, and the open file is asked whether it is a regular one.
+
 ## Dependencies
 
 The versions are in `Cargo.toml` and `Cargo.lock`. The minimum Rust version is 1.96, which the ripgrep libraries require.
