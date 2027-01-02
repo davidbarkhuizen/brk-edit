@@ -104,6 +104,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | ATT-13 | `dialogs_of_other_versions_are_not_listed_but_cleared`, `clearing_leaves_open_dialogs_and_other_files` | |
 | ATT-15 | `nothing_older_is_pasted`, `a_desktop_without_text_is_not_one_that_fails`, `a_clipboard_in_time_pastes_at_the_cursor`, `a_slow_clipboard_gets_a_row`, `a_silent_clipboard_is_given_up`, `late_text_finds_its_own_dialog`, `two_slow_pastes_both_arrive`, `a_late_answer_without_its_row_is_dropped`, `a_question_that_comes_up_does_not_get_the_text`, `text_for_a_tab_that_is_not_in_front_gets_a_row` | Tab 23 |
 | ATT-16 | `the_messages_show_the_text_that_was_sent` | Tab 22 |
+| Closing with attachments | `what_was_pasted_is_not_closed_without_asking` | |
 | Limits of attachments | `the_limits_are_for_all_of_a_message`, `every_way_in_has_the_same_limits` | |
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
@@ -385,7 +386,7 @@ The tab, for both servers:
 18. With tools and edits on `ask`, choose each answer of the stand-in in **Change LLM Approval**, and ask for a change each time. The header names the answer. `ask` asks, `allow` changes the file without a question, and with `refuse` nothing changes and the row says why.
 19. Export a dialog with tools in all four ways. Look at the Markdown with `Alt+P` and on GitHub, with a made-up dialog. Look at the HTML in Firefox and Chromium: narrow and wide, light and dark, folded and open, and with the network panel open, which stays empty except for the file.
 20. With web-tool-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
-21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. the text is in the other file, and the old file is in the trash of the desktop.
+21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. Then the text is in the other file, and the old file is in the trash of the desktop.
 22. Paste 30 lines into the box, with `Ctrl+V` and with the terminal's own paste command. Each is a row. Remove one with its `×`, put the other into the box with the menu of the right button, and undo that. Paste again, send it, and open its row in the messages.
 23. Copy a picture, and press `Ctrl+V` in the box: yoke says `nothing to paste here`, also if text was copied in yoke before. Over SSH, `Ctrl+V` pastes what was copied in yoke.
 

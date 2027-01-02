@@ -330,6 +330,8 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 
 **Limits.** A message has at most 10 attachments, with at most 256 KB of text together. This counts for every way of attaching. What is over that is not attached, and does not go into the box either. yoke says so.
 
+**Closing.** A dialog with an attachment that was pasted counts as not sent, also if its box is empty: closing its tab and quitting ask first. Files and selections that were attached by command do not count, as they exist elsewhere.
+
 **The share of the context.** Three characters are taken for one token. The row says `about 4%`, or `more than fits` if it and those above it need more than what is left. Without a known size of the context, it says nothing.
 
 **The clipboard of the message box.** `Ctrl+V` waits for the desktop for a second, and holds back what is typed meanwhile. After that there is a row `clipboard → reading …`, and the editor can be used again. What comes then is attached, also if it is short. So is text that comes in time when its box is not in front any more, or a question has come up. After 15 seconds, yoke gives up and says so. Removing the row, or closing the dialog, ends the wait too. While something is being read, `Enter` keeps the message. If the desktop has no text, yoke says `nothing to paste here`. It pastes what was copied in yoke itself only if there is no desktop to ask, as over SSH.

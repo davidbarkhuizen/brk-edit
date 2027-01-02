@@ -692,3 +692,43 @@ fn the_messages_show_the_text_that_was_sent() {
     run.click_on("▸ attached: pasted text");
     run.shows("the beginning");
 }
+
+#[test]
+fn what_was_pasted_is_not_closed_without_asking() {
+    let (mut run, _asked) = dialog();
+    let question = "The message was not sent.";
+    // Neither a file nor what is still being read counts.
+    run.app.open(run.path("a.txt"), false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.app.run_command(Command::Attach);
+    run.asks_desktop();
+    run.later(PASTE_WAIT);
+    assert_eq!(run.sent(0).len(), 2);
+    assert!(!run.app.document().modified());
+
+    run.pastes(&lines(21));
+    run.press("ctrl+w");
+    assert_eq!(run.question(), question);
+    run.press("esc");
+    assert_eq!((run.app.documents.len(), run.sent(0).len()), (2, 3));
+    // There is no text for a recovery copy.
+    run.app.keep(0);
+    assert_eq!(run.app.documents[0].kept, None);
+
+    // Each such dialog is asked about once, and then yoke quits.
+    run.press("alt+y");
+    run.pastes(&lines(21));
+    run.press("ctrl+q");
+    assert_eq!(run.question(), question);
+    run.typed("d");
+    assert_eq!(run.question(), question);
+    assert!(!run.app.quit);
+    run.typed("d");
+    assert!(run.app.quit);
+
+    // The same for closing one tab.
+    run.app.quit = false;
+    run.press("ctrl+w");
+    run.typed("d");
+    assert_eq!(run.app.documents.len(), 2);
+}

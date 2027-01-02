@@ -558,7 +558,9 @@ impl App {
         document.copy_is_current();
         let Some(keeper) = &self.keeper else { return };
         let contents = document.buffer.contents();
-        if !document.modified() {
+        // A copy only has the text, and not what is attached.
+        let nothing = document.dialog.is_some() && document.is_empty();
+        if nothing || !document.modified() {
             if document.kept.take().is_some() {
                 let _ = keeper.send(Keep::Remove { id: document.id });
             }
