@@ -55,7 +55,8 @@ pub fn web() -> Value {
         &["web", "pdf"],
         json!([
             tool("fetch_url", "web", "url", fetch),
-            tool("read_pdf", "pdf", "path", read),
+            tool("read_pdf", "pdf", "path", read.clone()),
+            tool("read_html", "pdf", "path", read),
         ]),
     )
 }

@@ -71,7 +71,7 @@ pub use self::programs::REFUSED as NOT_RUN;
 const MACHINE: usize = 100;
 
 /// An error for the model, and what the user sees.
-type Trouble = (String, Option<String>);
+pub type Trouble = (String, Option<String>);
 
 fn trouble(error: &str, why: impl Into<String>) -> Trouble {
     (error.to_owned(), Some(why.into()))
@@ -176,6 +176,15 @@ impl ServerTool {
     /// The server, if the tool can run programs that a model has written.
     pub fn runs(&self) -> Option<&str> {
         self.tool.uses.runs.then_some(&*self.server)
+    }
+
+    /// The argument for the file, if all that the tool does is to read one.
+    fn reads(&self) -> Option<&str> {
+        let uses = &self.tool.uses;
+        match &uses.files[..] {
+            [file] if !self.sends() && !uses.runs && !self.context => Some(file),
+            _ => None,
+        }
     }
 
     fn sends(&self) -> bool {
@@ -286,6 +295,8 @@ struct Answer {
     text: String,
     source: Option<String>,
     notes: Vec<String>,
+    /// How a model gets the rest, by another call.
+    more: Option<String>,
 }
 
 /// The last long results of a dialog.
@@ -548,6 +559,58 @@ impl Servers {
             report(tool.outcome(&call, result));
         });
         asking
+    }
+
+    /// Turns a file that the user has attached into text, and returns that and
+    /// the notes on it. The server gets the content and this name, and nothing
+    /// else. `begins` hears the name of the machine, if it is another one.
+    pub fn convert(
+        &self,
+        (toolbox, tool): (&str, &str),
+        name: &str,
+        bytes: &[u8],
+        cancel: &AtomicBool,
+        begins: impl FnOnce(Option<String>),
+    ) -> Result<(String, Vec<String>), Trouble> {
+        let none = |why: String| trouble("there is no tool for it", why);
+        let found = self.find(&[toolbox.to_owned()], &Served::default());
+        if !found.served.has(toolbox) {
+            return Err(none(if found.notices.is_empty() {
+                format!("no tool server has the toolbox {toolbox}")
+            } else {
+                let why = found.notices.join("; ");
+                format!("the toolbox {toolbox} was not found: {why}")
+            }));
+        }
+        let Some(tool) = found.served.tool(tool) else {
+            return Err(none(format!("the toolbox {toolbox} has no {tool}")));
+        };
+        // Nobody is asked here, so it may do nothing that needs a question.
+        let Some(argument) = tool.reads() else {
+            let name = &tool.tool.name;
+            return Err(none(format!("{name} does more than read a file")));
+        };
+        let stopped = || trouble("stopped", "stopped");
+        if cancel.load(Ordering::Relaxed) {
+            return Err(stopped());
+        }
+        begins(self.place(&tool.server)?.machine);
+        let file = json!({ "path": name, "base64": base64(bytes) });
+        let arguments = Map::from_iter([(argument.to_owned(), file)]);
+        let agent = local::agent(Duration::from_secs(tool.tool.seconds + MORE));
+        let (_asking, is_stopped) = Asking::new(&agent);
+        let (send, answer) = channel();
+        let servers = self.clone();
+        thread::spawn(move || {
+            let _ = send.send(servers.answer(&tool, arguments, &agent, &is_stopped));
+        });
+        loop {
+            match answer.recv_timeout(Duration::from_millis(50)) {
+                Ok(answer) => return answer.map(|answer| (answer.text, answer.notes)),
+                Err(RecvTimeoutError::Timeout) if !cancel.load(Ordering::Relaxed) => {}
+                Err(_) => return Err(stopped()),
+            }
+        }
     }
 
     fn answer(
@@ -839,11 +902,13 @@ impl Answer {
         let text = readable(body["text"].as_str()?);
         let source = body["source"].as_str().map(|s| cut(&clean(s), SOURCE));
         let notes = body["notes"].as_array().into_iter().flatten();
-        let notes = notes.filter_map(|note| Some(cut(&clean(note.as_str()?), WORDS)));
+        let words = |value: &Value| Some(cut(&clean(value.as_str()?), WORDS));
+        let notes = notes.filter_map(words);
         Some(Self {
             text: cut(text.trim_end(), TEXT),
             source: source.filter(|source| !source.is_empty()),
             notes: notes.filter(|note| !note.is_empty()).take(NOTES).collect(),
+            more: words(&body["more"]).filter(|more| !more.is_empty()),
         })
     }
 
@@ -858,7 +923,7 @@ impl Answer {
         if let Some(source) = &self.source {
             before += &format!("[from {source}]\n");
         }
-        for note in &self.notes {
+        for note in self.notes.iter().chain(&self.more) {
             before += &format!("[{note}]\n");
         }
         let stranger = match tool.tool.uses.returns {

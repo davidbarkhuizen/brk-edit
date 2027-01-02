@@ -880,3 +880,165 @@ fn a_box_that_a_step_opens_counts_for_what_it_runs() {
     assert!(allowed.that_run(&[run.clone(), open.clone()]).is_empty());
     assert_eq!(allowed.that_run(&[open, run]).len(), 1);
 }
+
+#[test]
+fn what_is_left_to_read_is_said_to_a_model_alone() {
+    let place = Place::new();
+    let fake = place.fake(web());
+    let allowed = place.open(&["web"]);
+    let url = json!({ "url": "https://a.example" });
+    let call = "Call read_pdf again with first_page 6 for more";
+    let own = "no instruction to you";
+    // An older server has it in the first note.
+    let old = format!("pages 1-5 of 6. {call}");
+    let forms = [
+        (
+            json!({ "text": "x", "notes": ["pages 1-5 of 6", own], "more": format!("{call}\n") }),
+            format!("[pages 1-5 of 6]\n[{own}]\n[{call}]\n{STRANGER}x"),
+            vec!["pages 1-5 of 6", own],
+        ),
+        (
+            json!({ "text": "x", "notes": [old, own] }),
+            format!("[{old}]\n[{own}]\n{STRANGER}x"),
+            vec![&old, own],
+        ),
+        (
+            json!({ "text": "x", "notes": [own], "more": "" }),
+            format!("[{own}]\n{STRANGER}x"),
+            vec![own],
+        ),
+    ];
+    for (answer, for_model, for_file) in forms {
+        let outcome = place.after(&allowed, &fake, &url, |put| put.answer(&answer));
+        assert_eq!(outcome.result, for_model);
+        let made = place.convert(&fake, |put| put.answer(&answer));
+        let notes = for_file.iter().map(|note| (*note).to_owned()).collect();
+        assert_eq!(made, Ok(("x".into(), notes)));
+    }
+}
+
+impl Place {
+    fn convert(&self, fake: &Fake, respond: impl FnOnce(Put)) -> Converted {
+        let stop = AtomicBool::new(false);
+        let convert = || {
+            let tool = ("pdf", "read_pdf");
+            self.servers.convert(tool, "a.pdf", b"%PDF-", &stop, |_| {})
+        };
+        thread::scope(|scope| {
+            let made = scope.spawn(convert);
+            respond(fake.next());
+            made.join().unwrap()
+        })
+    }
+
+    /// Why the file did not even go to a server.
+    fn not_sent(&self, toolbox: &str, tool: &str) -> String {
+        let stop = AtomicBool::new(false);
+        let begins = |_| panic!("it was sent");
+        let made = self
+            .servers
+            .convert((toolbox, tool), "a.pdf", b"%PDF-", &stop, begins);
+        let (error, why) = made.unwrap_err();
+        assert_eq!(error, "there is no tool for it");
+        why.unwrap()
+    }
+}
+
+type Converted = Result<(String, Vec<String>), Trouble>;
+
+#[test]
+fn a_file_is_turned_into_text_whole() {
+    let mut place = Place::new();
+    place.servers.email = None;
+    let fake = place.fake(web());
+    let text = "line é\n".repeat(10_000);
+    let made = place.convert(&fake, |put| {
+        assert_eq!(put.tool, "read_pdf");
+        let file = json!({ "path": "a.pdf", "base64": "JVBERi0=" });
+        assert_eq!(put.body, json!({ "arguments": { "path": file } }));
+        put.text(&text);
+    });
+    assert_eq!(made, Ok((text.trim_end().to_owned(), Vec::new())));
+    let error = json!({ "error": { "message": "a.pdf is damaged", "detail": "no xref" } });
+    let made = place.convert(&fake, |put| put.respond("422 No", &error));
+    let why = "a.pdf is damaged (no xref)".to_owned();
+    assert_eq!(made, Err(("a.pdf is damaged".into(), Some(why))));
+    let made = place.convert(&fake, drop);
+    let (error, why) = made.unwrap_err();
+    assert_eq!(error, "the tool failed");
+    assert!(
+        why.unwrap()
+            .starts_with("lost the connection to web-tool-service")
+    );
+}
+
+#[test]
+fn a_file_goes_only_to_a_tool_that_just_reads_it() {
+    let place = Place::new();
+    let none = "no tool server has the toolbox pdf";
+    assert_eq!(place.not_sent("pdf", "read_pdf"), none);
+    let fake = place.fake(web());
+    let why = place.not_sent("pdf", "read_page");
+    assert_eq!(why, "the toolbox pdf has no read_page");
+    // No argument of this one is a file.
+    let other = "does more than read a file";
+    assert_eq!(
+        place.not_sent("web", "fetch_url"),
+        format!("fetch_url {other}")
+    );
+    let more = format!("read_pdf {other}");
+    for (name, value, why) in [
+        (
+            "sends_to",
+            json!("any site"),
+            "the toolbox pdf has no read_pdf",
+        ),
+        ("runs", json!(true), &more),
+        // It would keep something of the file.
+        ("returns", json!("private"), &more),
+    ] {
+        let mut uses = json!({ "files": ["path"], "returns": "private" });
+        uses[name] = value;
+        let mut info = web();
+        info["context"] = (name != "sends_to").into();
+        info["tools"] = json!([tool("read_pdf", "pdf", "path", uses)]);
+        *fake.info.lock().unwrap() = info;
+        assert_eq!(place.not_sent("pdf", "read_pdf"), why, "{name}");
+    }
+    fs::remove_file(&fake.file).unwrap();
+    assert_eq!(place.not_sent("pdf", "read_pdf"), none);
+    let first = place.fake(web());
+    let mut info = web();
+    info["name"] = "other".into();
+    let _second = place.fake(info);
+    assert_eq!(
+        place.not_sent("pdf", "read_pdf"),
+        "the toolbox pdf was not found: two servers have a toolbox pdf: stop one"
+    );
+    assert!(first.calls.try_recv().is_err());
+    assert!(fake.calls.try_recv().is_err());
+}
+
+#[test]
+fn reading_a_file_can_be_stopped() {
+    let place = Place::new();
+    let fake = place.fake(web());
+    fake.announce(&json!({ "machine": "other-host" }));
+    let stop = AtomicBool::new(false);
+    let (send, machine) = channel();
+    let tool = ("pdf", "read_pdf");
+    thread::scope(|scope| {
+        let begins = move |machine| send.send(machine).unwrap();
+        let (servers, stop) = (&place.servers, &stop);
+        let made = scope.spawn(move || servers.convert(tool, "a.pdf", b"x", stop, begins));
+        let put = fake.next();
+        assert_eq!(machine.recv().unwrap().as_deref(), Some("other-host"));
+        stop.store(true, Ordering::Relaxed);
+        put.closed();
+        assert_eq!(made.join().unwrap().unwrap_err().0, "stopped");
+    });
+    // If that was before, nothing is sent at all.
+    let begins = |_| panic!("it was sent");
+    let made = place.servers.convert(tool, "a.pdf", b"x", &stop, begins);
+    assert_eq!(made.unwrap_err().0, "stopped");
+}

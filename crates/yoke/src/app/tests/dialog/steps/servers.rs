@@ -146,7 +146,7 @@ fn what_is_in_a_file_goes_to_the_model_only_if_the_user_agrees() {
     let fake = run.server();
     run.send("what?");
     let first = run.next(&asked);
-    assert_eq!(names(&first)[3..], ["read_pdf"]);
+    assert_eq!(names(&first)[3..], ["read_pdf", "read_html"]);
     first.call(&[("read_pdf", r#"{"path":"a.pdf"}"#)]);
     // Nothing leaves the machine by that.
     run.put(&fake).answer(&json!({ "text": "from the file" }));

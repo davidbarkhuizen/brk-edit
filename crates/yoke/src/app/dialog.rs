@@ -93,6 +93,9 @@ pub enum Update {
     Looked(u64, Result<Vec<PathBuf>, Stays>),
     /// One of the files with this number is being read now.
     Reads(u64),
+    /// Of these files, the one of the row with the second number is with a tool
+    /// server now, on this machine if it is another one.
+    Converts(u64, u64, Option<String>),
     /// The file of the row with this number, or why there is none.
     Read(u64, Box<Result<Found, String>>),
 }
@@ -1050,6 +1053,7 @@ impl App {
             }
             Update::Looked(number, files) => self.looked(number, files),
             Update::Reads(files) => dialog.reads(files),
+            Update::Converts(files, number, machine) => dialog.converts(files, number, machine),
             Update::Read(number, found) => self.file_read(number, *found),
             Update::Notice(notice) => {
                 if index == self.current {
