@@ -149,6 +149,41 @@ fn excerpts_show_the_match() {
     assert_eq!(found.files[0].matches[0].excerpt, "fn needle()");
 }
 
+#[test]
+fn an_excerpt_says_if_the_line_has_more() {
+    let fits = format!("needle{}", "x".repeat(EXCERPT - 6));
+    let lines = [
+        (format!("  {fits}\n"), false),
+        (format!("{fits}\r\n"), false),
+        (fits.clone(), false),
+        (format!("{fits}x\n"), true),
+        (format!("{fits}é"), true),
+        (format!("{}needle\n", "x".repeat(BEFORE)), false),
+        (format!("{}needle\n", "x".repeat(BEFORE + 1)), true),
+        (format!("{}needle", "x".repeat(1_000)), true),
+    ];
+    for (line, cut) in &lines {
+        let workspace = Workspace::new(&[("a", line.as_bytes()), ("open", b"")]);
+        let text = OpenText {
+            text: Rope::from_str(line),
+            id: 1,
+            version: 1,
+            lossy: false,
+        };
+        let open = HashMap::from([(workspace.path("open"), text)]);
+        let found = search(&workspace, &query("needle"), None, open);
+        assert_eq!(found.files.len(), 2);
+        for file in &found.files {
+            assert_eq!(
+                file.matches[0].cut,
+                *cut,
+                "{} {line:?}",
+                file.path.display()
+            );
+        }
+    }
+}
+
 fn plan(found: Found) -> Vec<Replace> {
     let plan = |f: FileMatches| Replace {
         path: f.path,

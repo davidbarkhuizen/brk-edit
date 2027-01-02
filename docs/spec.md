@@ -427,8 +427,9 @@ Tools let the model read the workspace, and propose changes to it.
 | TOOL-56 | Once the user agrees, a change from `edit_file` is saved too. Only a file with unsaved text of the user is changed and not saved |
 | TOOL-57 | A model can search a single file as well as a folder |
 | TOOL-58 | A search by a model says which files it left out because they are binary, and which it could not search completely. It names them, or the first of them if there are many |
-| TOOL-59 | If a search finds nothing because a pattern with a `\|` was taken literally, the model is told how to search for alternatives |
+| TOOL-59 | If a search finds nothing because a pattern with a `\|` was taken literally, it is done again as a regular expression, and the model is told so. If the model has said that it is none, or it does not look like alternatives, the model is told how to search for them instead |
 | TOOL-60 | A model can read all of a line, however long it is |
+| TOOL-100 | A search by a model says how many lines it found, and if lines are shown only in part |
 | TOOL-61 | A list of files says how large each is, and which are binary. A PDF counts as binary, for the user too |
 | TOOL-62 | A model can read the text of a PDF in the workspace, page by page, if the box `pdf` is open. The box is off unless the user changes that |
 | TOOL-63 | A page without text of its own is read by OCR |

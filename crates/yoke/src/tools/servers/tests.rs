@@ -523,8 +523,8 @@ fn a_long_result_is_read_on_without_the_server() {
         go_on("https://a.example", total + 1),
         format!("error: the result has only {total} characters")
     );
-    let gone = "error: that result is not kept any more. Call fetch_url again without \
-                first_character";
+    let gone = "error: there is no result for these arguments. first_character only reads on in \
+                a result, with the same other arguments. Call fetch_url again without it";
     assert_eq!(go_on("https://b.example", 2), gone);
     // Only the last ten are there.
     for n in 0..10 {

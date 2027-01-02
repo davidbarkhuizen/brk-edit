@@ -26,7 +26,8 @@ use serde_json::{Map, Value, json};
 use yoke_core::{Query, Rope, explain, with_line_ends};
 use yoke_llm::{Call, Message, Tool, Usage};
 use yoke_workspace::{
-    LoadError, OpenText, Rules, Search, SearchEvent, files, glance, is_writable, load, place,
+    FileMatches, LoadError, OpenText, Rules, Search, SearchEvent, files, glance, is_writable, load,
+    place,
 };
 
 pub use self::boxes::{Allowed, Boxes, State, Toolbox, is_opening};
@@ -99,7 +100,6 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
     let text = |what: &str| json!({ "type": "string", "description": what });
     let number = |what: &str| json!({ "type": "integer", "description": what });
     let flag = |what: &str| json!({ "type": "boolean", "description": what });
-    let folder = "Relative to the workspace folder. Default: the whole workspace";
     let path = "Relative to the workspace folder, such as src/main.rs";
     let mut tools = vec![
         tool(
@@ -107,7 +107,11 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
             "List the files in the user's workspace, or in one of its folders and all folders \
              below it, each with its size, and marked if it is binary. If there are many, lists only what is directly in the folder. Files \
              that Git ignores are left out here and in the other tools, so they may exist.",
-            json!({ "folder": text(folder) }),
+            json!({
+                "path": text(
+                    "A folder, relative to the workspace folder. Default: the whole workspace",
+                ),
+            }),
             &[],
         ),
         tool(
@@ -131,7 +135,9 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
             SEARCH,
             &format!(
                 "Find lines in the files of the user's workspace. Returns at most {LINES} lines, \
-                 each as path:line: text. Binary files, such as PDFs, are not searched."
+                 and says how many there are, each as path:line: text. Of a long line, returns \
+                 only the part around the match, and says so. Binary files, such as PDFs, are not \
+                 searched."
             ),
             json!({
                 "pattern": text(
@@ -140,7 +146,7 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
                 ),
                 "regex": flag("The pattern is a regular expression. Default: false"),
                 "match_case": flag("Default: false"),
-                "folder": text(
+                "path": text(
                     "A folder, or a single file, relative to the workspace folder. Default: the \
                      whole workspace",
                 ),
@@ -219,9 +225,9 @@ fn workspace_tools(edits: bool) -> Vec<Tool> {
             APPEND,
             &format!(
                 "Add all of a text file in the user's workspace to the end of another, which is \
-                 created if it is not there. The first one stays as it is, and need not be read \
-                 before. To merge files, also call {DELETE} for it in the same reply. The user \
-                 sees the change and may refuse it."
+                 created if it is not there: this copies a file. The first one stays as it \
+                 is, and need not be read before. To merge files, also call {DELETE} for it in the \
+                 same reply. The user sees the change and may refuse it."
             ),
             json!({
                 "from": text("The file whose text is added, relative to the workspace folder"),
@@ -784,7 +790,7 @@ impl Workspace {
         arguments: &Arguments,
         cancel: &AtomicBool,
     ) -> Result<(PathBuf, Vec<PathBuf>), Failure> {
-        let folder = arguments.text("folder")?.unwrap_or(".");
+        let folder = arguments.text("path")?.unwrap_or(".");
         let (real, found) = self.reach(folder, cancel).map_err(|why| Failure {
             error: format!("there are no files in {folder} in the workspace"),
             why: Some(why),
@@ -822,7 +828,7 @@ impl Workspace {
     fn list(&self, arguments: &Arguments, cancel: &AtomicBool) -> Found {
         let (folder, found) = self.folder(arguments, cancel)?;
         if found == [folder.clone()] {
-            let name = arguments.text("folder")?.unwrap_or(".");
+            let name = arguments.text("path")?.unwrap_or(".");
             return Err(format!("{name} is a file, not a folder").into());
         }
         let mut names = Vec::new();
@@ -849,10 +855,11 @@ impl Workspace {
         }
         let (mut list, shown) = lines(names.into_iter());
         if shown < total {
-            list += &format!("[the first {shown} of {total}. Use {SEARCH}, or a folder]");
+            list +=
+                &format!("[the first {shown} of {total}. Use {SEARCH}, or the path of a folder]");
         } else if found.len() > FILES {
             list += &format!(
-                "[{} files in all. Use a folder to see what is in it]",
+                "[{} files in all. Use the path of a folder to see what is in it]",
                 found.len()
             );
         }
@@ -1277,6 +1284,28 @@ impl Workspace {
         let query = Query::new(pattern, regex, arguments.flag("match_case")?, false);
         let query = query.map_err(|error| explain(&error))?;
         let (_, seen) = self.folder(arguments, cancel)?;
+        let mut found = self.find(&query, &seen, cancel);
+        let mut note = "";
+        if found.files.is_empty() && !regex && pattern.contains('|') {
+            note = "[the pattern was taken literally, with its |. To find any of several texts, \
+                    set regex to true]\n";
+            // With nothing between two of them, as in code or a table, it is
+            // not meant so.
+            let alternatives = !pattern.split('|').any(|part| part.trim().is_empty());
+            if alternatives && !arguments.0.contains_key("regex") {
+                let again = Query::new(pattern, true, arguments.flag("match_case")?, false);
+                if let Ok(query) = again {
+                    found = self.find(&query, &seen, cancel);
+                    note = "[nothing has this pattern literally, so it was taken as a regular \
+                            expression]\n";
+                }
+            }
+        }
+        Ok(self.lines_found(found) + note)
+    }
+
+    /// Searches these files, which are in order.
+    fn find(&self, query: &Query, seen: &[PathBuf], cancel: &AtomicBool) -> Lines {
         // The search takes in every tab whose file is gone, also one that Git
         // would ignore.
         let shown = |path: &PathBuf| path.exists() || self.tabs.contains(path);
@@ -1293,7 +1322,7 @@ impl Workspace {
         // itself is ignored.
         Search {
             folder: &self.root,
-            query: &query,
+            query,
             template: None,
             open: open.collect(),
             cancel,
@@ -1303,12 +1332,11 @@ impl Workspace {
                 events.push(event);
             }
         });
-        let mut found = Vec::new();
-        let (mut unread, mut skipped, mut cut) = (Vec::new(), Vec::new(), false);
+        let mut found = Lines::default();
         let visible = |path: &Path| seen.binary_search_by(|s| s.as_path().cmp(path)).is_ok();
         for event in events.into_inner().unwrap_or_default() {
             match event {
-                SearchEvent::File(file) if visible(&file.path) => found.push(file),
+                SearchEvent::File(file) if visible(&file.path) => found.files.push(file),
                 SearchEvent::File(_) => {}
                 SearchEvent::Finished {
                     incomplete,
@@ -1316,24 +1344,30 @@ impl Workspace {
                     cut_short,
                     ..
                 } => {
-                    unread = incomplete.into_iter().map(|(path, _)| path).collect();
-                    unread.retain(|path: &PathBuf| visible(path));
-                    skipped = binary;
-                    skipped.retain(|path| visible(path));
-                    cut = cut_short;
+                    let unread = incomplete.into_iter().map(|(path, _)| path);
+                    found.unread = unread.filter(|path| visible(path)).collect();
+                    found.skipped = binary;
+                    found.skipped.retain(|path| visible(path));
+                    found.cut_short = cut_short;
                 }
             }
         }
         // They come in any order.
-        found.sort_by(|a, b| a.path.cmp(&b.path));
-        let (mut all, mut more) = (Vec::new(), Vec::new());
-        for file in found {
+        found.files.sort_by(|a, b| a.path.cmp(&b.path));
+        found
+    }
+
+    /// What was found, for a model.
+    fn lines_found(&self, found: Lines) -> String {
+        let (mut all, mut cut, mut more) = (Vec::new(), Vec::new(), Vec::new());
+        for file in found.files {
             let name = self.name(&file.path);
             let matches = file.matches;
             for of_line in matches.chunk_by(|a, b| a.line == b.line) {
                 let first = &of_line[0];
                 let place = format!("{name}:{}", first.line + 1);
                 all.push(format!("{place}: {}", first.excerpt));
+                cut.push(first.cut);
                 // Where the excerpt ends in the line.
                 let end = first.range.start.saturating_sub(first.shown.start) + first.excerpt.len();
                 let hidden = of_line.iter().filter(|m| m.range.end > end).count();
@@ -1346,34 +1380,34 @@ impl Workspace {
         let (mut result, shown) = lines(all.into_iter().take(LINES));
         if total == 0 {
             result += "[nothing found]\n";
-            if !regex && pattern.contains('|') {
-                result += "[the pattern was taken literally, with its |. To find any of several \
-                           texts, set regex to true]\n";
-            }
         } else if shown < total {
             result += &format!(
-                "[the first {shown} of {total} lines. Use a longer pattern, or a folder]\n"
+                "[the first {shown} of {total} lines. Use a longer pattern, or the path of a \
+                 folder or file]\n"
             );
         }
         more.truncate(shown);
         let more: Vec<_> = more.into_iter().flatten().collect();
-        if !more.is_empty() {
+        if cut[..shown].contains(&true) {
+            let more = match more[..] {
+                [] => String::new(),
+                _ => format!(". Not shown are more matches in {}", named(&more)),
+            };
             result += &format!(
-                "[only the first match in a long line is shown: {}. Call {READ} with first_line \
-                 and first_character to see more of it]\n",
-                named(&more)
+                "[long lines are shown only in part. Call {READ} with first_line to see all of \
+                 one{more}]\n"
             );
         }
-        if cut {
+        if found.cut_short {
             result += "[the search stopped early: there were too many matches]\n";
         }
-        if !unread.is_empty() {
-            result += &format!("[not searched completely: {}]\n", self.some(unread));
+        if !found.unread.is_empty() {
+            result += &format!("[not searched completely: {}]\n", self.some(found.unread));
         }
-        if !skipped.is_empty() {
-            result += &format!("[not searched, as binary: {}]\n", self.some(skipped));
+        if !found.skipped.is_empty() {
+            result += &format!("[not searched, as binary: {}]\n", self.some(found.skipped));
         }
-        Ok(result)
+        result
     }
 }
 
@@ -1591,6 +1625,18 @@ fn not_too_long(name: &str, text: &str) -> Result<(), String> {
     ))
 }
 
+/// What a search found in the files that a model may see.
+#[derive(Default)]
+struct Lines {
+    files: Vec<FileMatches>,
+    /// Perhaps not searched to the end.
+    unread: Vec<PathBuf>,
+    /// Left out, as they are binary.
+    skipped: Vec<PathBuf>,
+    /// There were too many matches.
+    cut_short: bool,
+}
+
 /// The arguments of a call, which are only known to have the right names.
 struct Arguments(Map<String, Value>);
 
@@ -1717,7 +1763,7 @@ fn label(call: &Call) -> String {
     if let Some(pattern) = text("pattern") {
         label += &format!(" \"{pattern}\"");
     }
-    if let Some(path) = text("path").or(text("folder")) {
+    if let Some(path) = text("path") {
         label += &format!(" {path}");
     }
     for name in ["name", "date", "from", "to", "unit", "time_zone"] {

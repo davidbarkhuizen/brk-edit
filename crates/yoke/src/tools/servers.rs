@@ -462,7 +462,10 @@ impl Servers {
         if fitted.first > 1 {
             let result = self.kept.get(&key).ok_or_else(|| {
                 let name = &tool.tool.name;
-                format!("that result is not kept any more. Call {name} again without {FIRST}")
+                format!(
+                    "there is no result for these arguments. {FIRST} only reads on in a result, \
+                     with the same other arguments. Call {name} again without it"
+                )
             });
             let result = result.and_then(|answer| answer.page(tool, fitted.first));
             return tool.outcome(call, result.map_err(|error| (error, None)));
