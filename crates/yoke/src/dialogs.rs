@@ -9,6 +9,7 @@ use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,21 +22,124 @@ use crate::approval::{By, Decision, Verdict};
 use crate::disk::Id;
 use crate::llm::{self, Tools};
 use crate::notes;
-use crate::tools::{Allowed, Asks, Boxes, Outcome, Served, is_edit};
-use crate::words::{block, stopped_after};
+use crate::tools::{Allowed, Asks, Boxes, Outcome, Served};
+use crate::words::{block, names, size, stopped_after};
 
 const EXTENSION: &str = "jsonl";
 
 /// Raised when an older yoke could not read the files, or this one could not
 /// read older files. Only this one is read.
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 
-/// Text from a file, as it was when it was attached.
+/// The note of an image that is not in the file, as after a power cut.
+const NOT_KEPT: &str = "it was not kept";
+
+/// Something that goes with a question, as it was when it was attached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
-    /// The file and the lines.
+    /// Such as the file and the lines.
     pub name: String,
-    pub text: String,
+    /// Such as "text" or "zip", for the user and the model.
+    pub what: String,
+    /// The size of the file, not of what is sent.
+    pub bytes: u64,
+    pub content: Content,
+    /// What is missing of it, or why nothing is sent.
+    pub note: Option<String>,
+}
+
+/// What is kept of an attachment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Content {
+    Text(String),
+    Image(Image),
+    Nothing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+    /// Shared, as it is large.
+    pub base64: Arc<str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
+names! { ImageFormat { Png: "png", Jpeg: "jpeg" } }
+
+impl Attachment {
+    pub fn text(name: String, text: String) -> Self {
+        Self {
+            name,
+            what: "text".into(),
+            bytes: text.len() as u64,
+            content: Content::Text(text),
+            note: None,
+        }
+    }
+
+    /// As the model gets it.
+    fn sent(&self) -> String {
+        let Self { name, what, .. } = self;
+        match (&self.content, self.note.as_deref()) {
+            (Content::Text(text), _) => format!("{name}:\n{}", block("", text)),
+            // No image is sent yet.
+            (Content::Image(_), _) => format!("{name} ({what}): this model cannot see it"),
+            (Content::Nothing, Some(NOT_KEPT)) => format!("{name} ({what}): {NOT_KEPT}"),
+            (Content::Nothing, note) => {
+                let size = size(self.bytes);
+                let note = note.map(|note| format!(" {note}")).unwrap_or_default();
+                format!("{name} ({what}, {size}): yoke did not send the content.{note}")
+            }
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let (sent, text, image) = match &self.content {
+            Content::Text(text) => ("text", Some(text), None),
+            Content::Image(image) => ("image", None, Some(image)),
+            Content::Nothing => ("name only", None, None),
+        };
+        json!({
+            "name": self.name,
+            "what": self.what,
+            "bytes": self.bytes,
+            "sent": sent,
+            "text": text,
+            "note": self.note,
+            "width": image.map(|image| image.width),
+            "height": image.map(|image| image.height),
+        })
+    }
+
+    /// An image is empty until its own line is read.
+    fn from_json(value: &Value) -> Option<Self> {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let pixels = |value: &Value| value.as_u64()?.try_into().ok();
+        Some(Self {
+            name: text(&value["name"])?,
+            what: text(&value["what"])?,
+            bytes: value["bytes"].as_u64()?,
+            content: match value["sent"].as_str()? {
+                "text" => Content::Text(text(&value["text"])?),
+                "image" => Content::Image(Image {
+                    format: ImageFormat::Png,
+                    width: pixels(&value["width"])?,
+                    height: pixels(&value["height"])?,
+                    base64: "".into(),
+                }),
+                "name only" => Content::Nothing,
+                _ => return None,
+            },
+            note: text(&value["note"]),
+        })
+    }
 }
 
 /// A question and what came back.
@@ -54,9 +158,8 @@ pub struct Exchange {
     /// It was asked in yolo mode, so the three above and the toolboxes are not
     /// what the user has set.
     pub yolo: bool,
-    /// Its steps count even if it is interrupted. Those from before yoke 0.2.5
-    /// do not have it, and what is sent of them stays the same.
-    pub keeps: bool,
+    /// Whether the model takes images. None if the dialog had none.
+    pub takes_images: Option<bool>,
     /// What yoke told the model before the question.
     pub note: Option<String>,
     /// The toolboxes when it was asked.
@@ -86,16 +189,6 @@ pub struct Step {
     pub sent: bool,
     /// What yoke told the model below the results.
     pub note: Option<String>,
-}
-
-/// A line that an older yoke takes for the end of a reply that was stopped. What
-/// comes later in the file replaces that.
-fn passing_line(mut line: Value) -> String {
-    line["time"] = time(SystemTime::now()).into();
-    line["thinking"] = "".into();
-    line["text"] = "".into();
-    line["end"] = "stopped".into();
-    format!("{line}\n")
 }
 
 fn call_to_json((call, outcome): &(Call, Outcome)) -> Value {
@@ -142,14 +235,18 @@ impl Step {
     /// that is heard of this step.
     pub fn asked_line(&self, place: usize, asks: &Asks) -> String {
         let call = &self.calls[place];
-        passing_line(json!({
+        let line = json!({
             "from": "asked",
+            "time": time(SystemTime::now()),
+            "thinking": "",
+            "text": "",
             "to": asks.to,
             "question": asks.text,
             "calls": [call_to_json(call)],
             "tokens_read": self.usage.read,
             "tokens_written": self.usage.written,
-        }))
+        });
+        format!("{line}\n")
     }
 
     fn read(line: &Value) -> Option<Self> {
@@ -224,13 +321,6 @@ impl Exchange {
         missing.map(str::to_owned).collect()
     }
 
-    /// Whether the model has changed files, and knows it.
-    pub fn made_changes(&self) -> bool {
-        let steps = self.steps.iter().filter(|step| step.sent);
-        let mut calls = steps.flat_map(|step| &step.calls);
-        calls.any(|(call, outcome)| is_edit(call) && !outcome.failed)
-    }
-
     /// How many steps the model knows the results of. The one in which it was
     /// told that there are no more does not count.
     pub fn completed(&self) -> usize {
@@ -245,14 +335,14 @@ impl Exchange {
     /// It was interrupted, but its steps count, and it can go on.
     pub fn is_held(&self) -> bool {
         let ended = self.end.is_some() && !self.is_replied();
-        ended && self.keeps && self.steps.iter().any(|step| step.sent)
+        ended && self.steps.iter().any(|step| step.sent)
     }
 
     /// Whether it goes with later questions. Without a reply, there are only
     /// steps, and they need a model that may use tools.
     pub fn counts(&self, tools: bool) -> bool {
         // If it does not know what it changed, it may do that again.
-        self.is_replied() || (tools && (self.is_held() || self.made_changes()))
+        self.is_replied() || (tools && self.is_held())
     }
 
     /// The question with what yoke says before it, which is about steps.
@@ -264,15 +354,29 @@ impl Exchange {
     /// The question as the model gets it, after what is attached.
     pub fn sent(&self) -> String {
         let mut sent = String::new();
-        for Attachment { name, text } in &self.attached {
-            sent += &format!("{name}:\n{}\n\n", block("", text));
+        for attachment in &self.attached {
+            sent += &format!("{}\n\n", attachment.sent());
         }
         sent + &self.question
     }
 
-    pub fn question_line(&self) -> String {
-        let attached = self.attached.iter();
-        let attached = attached.map(|a| json!({ "name": a.name, "text": a.text }));
+    /// The line of the question, and one for each image.
+    pub fn question_lines(&self) -> String {
+        let attached = self.attached.iter().map(Attachment::to_json);
+        let images = self.attached.iter().filter_map(|a| match &a.content {
+            Content::Image(image) => Some(image),
+            _ => None,
+        });
+        let images = images.zip(1..).map(|(image, number)| {
+            let line = json!({
+                "from": "image",
+                "number": number,
+                "format": image.format.name(),
+                "base64": &*image.base64,
+            });
+            format!("{line}\n")
+        });
+        let images: Vec<_> = images.collect();
         let line = json!({
             "from": "user",
             "time": self.asked.map(time),
@@ -282,19 +386,25 @@ impl Exchange {
             "tools": self.tools.name(),
             "edits": self.edits,
             "yolo": self.yolo,
-            "keeps": self.keeps,
+            "takes_images": self.takes_images,
+            "images": images.len(),
             "note": self.note,
             "boxes": self.boxes.to_json(),
             "system": self.system,
             "text": self.question,
             "attached": attached.collect::<Vec<_>>(),
         });
-        format!("{line}\n")
+        format!("{line}\n{}", images.concat())
     }
 
     /// For what was found about tool servers.
     pub fn servers_line(&self) -> String {
-        passing_line(json!({ "from": "servers", "servers": self.served.to_json() }))
+        let line = json!({
+            "from": "servers",
+            "time": time(SystemTime::now()),
+            "servers": self.served.to_json(),
+        });
+        format!("{line}\n")
     }
 
     pub fn reply_line(&self) -> String {
@@ -319,12 +429,7 @@ impl Exchange {
 
     fn from_question(line: &Value) -> Option<Self> {
         let attached = line["attached"].as_array().into_iter().flatten();
-        let attached = attached.map(|a| {
-            Some(Attachment {
-                name: a["name"].as_str()?.to_owned(),
-                text: a["text"].as_str()?.to_owned(),
-            })
-        });
+        let attached = attached.map(Attachment::from_json);
         Some(Self {
             question: line["text"].as_str()?.to_owned(),
             asked: line["time"].as_str().and_then(parse_time),
@@ -335,7 +440,7 @@ impl Exchange {
             tools: Tools::parse(line["tools"].as_str()?)?,
             edits: line["edits"].as_bool().unwrap_or(false),
             yolo: line["yolo"].as_bool().unwrap_or(false),
-            keeps: line["keeps"].as_bool().unwrap_or(false),
+            takes_images: line["takes_images"].as_bool(),
             note: line["note"].as_str().map(str::to_owned),
             boxes: Boxes::from_json(&line["boxes"]),
             served: Served::default(),
@@ -346,6 +451,33 @@ impl Exchange {
             usage: None,
             end: Some(End::Failed("no reply was kept".into())),
         })
+    }
+
+    /// Fills the image with this number, which has to be empty.
+    fn add_image(&mut self, line: &Value) -> Option<()> {
+        let place = usize::try_from(line["number"].as_u64()?).ok()?;
+        let attached = self.attached.iter_mut();
+        let mut images = attached.filter_map(|a| match &mut a.content {
+            Content::Image(image) => Some(image),
+            _ => None,
+        });
+        let image = images.nth(place.checked_sub(1)?)?;
+        if !image.base64.is_empty() {
+            return None;
+        }
+        image.format = ImageFormat::parse(line["format"].as_str()?)?;
+        image.base64 = line["base64"].as_str()?.into();
+        Some(())
+    }
+
+    /// The file ended before all images were in it.
+    fn leave_out_missing_images(&mut self) {
+        for attachment in &mut self.attached {
+            if matches!(&attachment.content, Content::Image(image) if image.base64.is_empty()) {
+                attachment.content = Content::Nothing;
+                attachment.note = Some(NOT_KEPT.into());
+            }
+        }
     }
 
     fn add_reply(&mut self, line: &Value) -> Option<()> {
@@ -567,7 +699,7 @@ impl Log {
         let mut log = Self { file, path };
         // Something went to a third party, and then yoke ended. The model has
         // to know that it asked.
-        if let Some(last) = exchanges.last_mut().filter(|last| last.keeps)
+        if let Some(last) = exchanges.last_mut()
             && let Some(step) = last.steps.last_mut().filter(|step| !step.sent)
         {
             step.sent = true;
@@ -586,9 +718,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
         if !started {
             match line["yoke_dialog"].as_u64() {
                 Some(VERSION) => started = true,
-                Some(..VERSION) => {
-                    return Err("this dialog is from yoke 0.1, and only that can open it".into());
-                }
+                Some(..VERSION) => return Err("this dialog is from an older yoke".into()),
                 Some(_) => return Err("this dialog is from a newer yoke".into()),
                 None => return Err(bad()),
             }
@@ -608,6 +738,8 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
                 last.reply.clear();
                 last.thinking.clear();
                 last.usage = None;
+            } else if line["from"] == "image" {
+                last.add_image(&line).ok_or_else(bad)?;
             } else if line["from"] == "servers" {
                 last.served = Served::from_json(&line["servers"]).ok_or_else(bad)?;
             } else if line["from"] == "asked" {
@@ -625,6 +757,9 @@ fn parse(bytes: &[u8]) -> Result<Vec<Exchange>, String> {
     if exchanges.is_empty() {
         return Err("there is nothing in this dialog".into());
     }
+    for exchange in &mut exchanges {
+        exchange.leave_out_missing_images();
+    }
     Ok(exchanges)
 }
 
@@ -636,14 +771,15 @@ fn files(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// All that can be read, the last used first.
+/// All of this version, the last used first.
 fn list(folder: &Path) -> Vec<Entry> {
     let entry = |path: PathBuf| {
         let file = File::open(&path).ok()?;
         let used = file.metadata().ok()?.modified().ok()?;
         let mut lines = BufReader::new(file).lines();
         let mut next = || serde_json::from_str::<Value>(&lines.next()?.ok()?).ok();
-        let (first, second) = (next()?, next()?);
+        let first = next().filter(|first| first["yoke_dialog"] == VERSION)?;
+        let second = next()?;
         Some(Entry {
             file: path,
             question: second["text"].as_str()?.to_owned(),
@@ -697,7 +833,7 @@ pub mod tests {
             tools: Tools::Off,
             edits: false,
             yolo: false,
-            keeps: true,
+            takes_images: None,
             note: None,
             boxes: Boxes::default(),
             served: Served::default(),
@@ -713,10 +849,7 @@ pub mod tests {
     fn exchange(question: &str, reply: &str, end: End) -> Exchange {
         Exchange {
             asked: Some(UNIX_EPOCH + Duration::from_secs(1_798_553_002)),
-            attached: vec![Attachment {
-                name: "a.rs, line 2".into(),
-                text: "x\n".into(),
-            }],
+            attached: vec![Attachment::text("a.rs, line 2".into(), "x\n".into())],
             think: Some("low".into()),
             note: Some("[yoke: before]".into()),
             system: "be kind".into(),
@@ -730,7 +863,7 @@ pub mod tests {
     }
 
     /// The first line of a file.
-    const HEAD: &str = "{\"yoke_dialog\":3,\"workspace\":\"/p\"}\n";
+    const HEAD: &str = "{\"yoke_dialog\":4,\"workspace\":\"/p\"}\n";
 
     struct Keeper(Sender<Job>, Receiver<Done>);
 
@@ -743,7 +876,7 @@ pub mod tests {
     impl Keeper {
         fn add(&self, id: Id, exchange: &Exchange) {
             let steps = exchange.steps.iter().map(Step::line);
-            let lines = [exchange.question_line()].into_iter().chain(steps);
+            let lines = [exchange.question_lines()].into_iter().chain(steps);
             for line in lines.chain([exchange.reply_line()]) {
                 let workspace = "/p".into();
                 self.0
@@ -934,7 +1067,7 @@ pub mod tests {
         let mut asked = exchange("a", "b", End::Whole);
         asked.tools = Tools::Ask;
         let start = [
-            asked.question_line(),
+            asked.question_lines(),
             step.asked_line(0, &asks("one")),
             step.asked_line(1, &asks("two")),
         ];
@@ -962,13 +1095,6 @@ pub mod tests {
         // The step has both, and is not there twice.
         asked.steps = vec![step.clone()];
         assert_eq!(read(2, &(step.line() + &asked.reply_line())), asked);
-
-        // An older yoke reads these lines as the end of a reply.
-        for line in &start[1..] {
-            let line = serde_json::from_str(line).unwrap();
-            asked.add_reply(&line).unwrap();
-            assert_eq!(asked.end, Some(End::Stopped));
-        }
     }
 
     #[test]
@@ -979,12 +1105,13 @@ pub mod tests {
         for (text, expected) in [
             ("", "nothing"),
             ("{}\n", "line 1"),
-            ("{\"yoke_dialog\":2,\"project\":\"/p\"}\n", "from yoke 0.1"),
-            ("{\"yoke_dialog\":3}\n", "nothing"),
-            ("{\"yoke_dialog\":3}\nx\n", "line 2"),
-            ("{\"yoke_dialog\":3}\n{\"from\":\"model\"}\n", "line 2"),
-            ("{\"yoke_dialog\":3}\n{\"from\":\"step\"}\n", "line 2"),
-            ("{\"yoke_dialog\":4}\n", "newer"),
+            ("{\"yoke_dialog\":3}\n", "this dialog is from an older yoke"),
+            ("{\"yoke_dialog\":4}\n", "nothing"),
+            ("{\"yoke_dialog\":4}\nx\n", "line 2"),
+            ("{\"yoke_dialog\":4}\n{\"from\":\"model\"}\n", "line 2"),
+            ("{\"yoke_dialog\":4}\n{\"from\":\"step\"}\n", "line 2"),
+            ("{\"yoke_dialog\":4}\n{\"from\":\"image\"}\n", "line 2"),
+            ("{\"yoke_dialog\":5}\n", "newer"),
         ] {
             fs::write(&file, text).unwrap();
             let error = keeper.open(1, &file).unwrap_err();
@@ -1039,13 +1166,155 @@ pub mod tests {
     fn attachments_come_before_the_question() {
         let mut exchange = exchange("why?", "", End::Whole);
         let text = "```\ncode\n````".into();
-        let name = "b.md".into();
-        exchange.attached.push(Attachment { name, text });
+        exchange
+            .attached
+            .push(Attachment::text("b.md".into(), text));
         assert_eq!(
             exchange.sent_with_note(true),
             "[yoke: before]\n\na.rs, line 2:\n```\nx\n```\n\n\
              b.md:\n`````\n```\ncode\n````\n`````\n\nwhy?"
         );
+    }
+
+    fn image(name: &str, format: ImageFormat, base64: &str) -> Attachment {
+        Attachment {
+            name: name.into(),
+            what: "image".into(),
+            bytes: 410_000,
+            content: Content::Image(Image {
+                format,
+                width: 2048,
+                height: 1152,
+                base64: base64.into(),
+            }),
+            note: None,
+        }
+    }
+
+    /// A text, two images, and a file of which only the name is sent.
+    fn with_everything(question: &str, reply: &str) -> Exchange {
+        let mut one = exchange(question, reply, End::Whole);
+        one.takes_images = Some(true);
+        one.attached[0].note = Some("pages 1-5 of 12".into());
+        one.attached.extend([
+            image("a.png", ImageFormat::Png, "AAAA"),
+            Attachment {
+                name: "data.zip".into(),
+                what: "zip".into(),
+                bytes: 3_100_000,
+                content: Content::Nothing,
+                note: None,
+            },
+            image("b.jpg", ImageFormat::Jpeg, "BBBB"),
+        ]);
+        one
+    }
+
+    #[test]
+    fn every_kind_of_attachment_comes_back() {
+        let place = tempfile::tempdir().unwrap();
+        let keeper = keeper(place.path());
+        let mut without = with_everything("c", "d");
+        without.takes_images = Some(false);
+        let all = [with_everything("a", "b"), without];
+        for one in &all {
+            keeper.add(1, one);
+        }
+        keeper.0.send(Job::Close(1)).unwrap();
+        let file = files(place.path()).remove(0);
+        assert_eq!(keeper.open(2, &file).unwrap(), all);
+        let text = fs::read_to_string(&file).unwrap();
+        let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
+        let lines: Vec<Value> = lines.collect();
+        let from = lines.iter().map(|line| line["from"].as_str().unwrap_or(""));
+        let one = ["user", "image", "image", "model"];
+        assert_eq!(from.collect::<Vec<_>>(), [&[""], &one[..], &one].concat());
+        assert_eq!(lines[1]["images"], 2);
+        let sent = lines[1]["attached"].as_array().unwrap().iter();
+        let sent: Vec<_> = sent.map(|a| a["sent"].as_str().unwrap()).collect();
+        assert_eq!(sent, ["text", "image", "name only", "image"]);
+    }
+
+    #[test]
+    fn an_image_that_is_missing_was_not_kept() {
+        let place = tempfile::tempdir().unwrap();
+        let keeper = keeper(place.path());
+        let file = place.path().join("a.jsonl");
+        let one = with_everything("a", "b");
+        let text = one.question_lines();
+        let lines: Vec<_> = text.split_inclusive('\n').collect();
+        let (question, first, second) = (lines[0], lines[1], lines[2]);
+        let reply = one.reply_line();
+        let mut expected = one.clone();
+        expected.attached[3].content = Content::Nothing;
+        expected.attached[3].note = Some("it was not kept".into());
+
+        // The second one is cut off, and then the dialog went on.
+        let begun = [HEAD, question, first].concat();
+        fs::write(&file, begun.clone() + &second[..20]).unwrap();
+        let read = keeper.open(1, &file).unwrap().remove(0);
+        assert_eq!(read.attached, expected.attached);
+        assert_eq!(read.end, Some(End::Failed("no reply was kept".into())));
+        assert!(
+            read.sent()
+                .contains("\n\nb.jpg (image): it was not kept\n\n")
+        );
+        keeper.0.send(Job::Close(1)).unwrap();
+        keeper.finish();
+        assert_eq!(fs::read_to_string(&file).unwrap(), begun);
+        fs::write(&file, begun + &reply + question + first + second + &reply).unwrap();
+        assert_eq!(keeper.open(2, &file).unwrap(), [expected, one]);
+        keeper.0.send(Job::Close(2)).unwrap();
+
+        // No image of the question has this number, or it is there already.
+        for wrong in [first.replace(":1", ":3"), first.replace(":1", ":0")] {
+            fs::write(&file, [HEAD, question, &wrong].concat()).unwrap();
+            assert!(keeper.open(3, &file).unwrap_err().contains("line 3"));
+        }
+        fs::write(&file, [HEAD, question, first, first].concat()).unwrap();
+        assert!(keeper.open(3, &file).unwrap_err().contains("line 4"));
+    }
+
+    #[test]
+    fn the_model_hears_what_it_does_not_get() {
+        let mut one = with_everything("why?", "");
+        one.attached.remove(0);
+        one.attached[2].content = Content::Nothing;
+        one.attached[2].note = Some("The image cannot be read.".into());
+        assert_eq!(
+            one.sent(),
+            "a.png (image): this model cannot see it\n\n\
+             data.zip (zip, 3.1 MB): yoke did not send the content.\n\n\
+             b.jpg (image, 410 KB): yoke did not send the content. The image cannot be read.\n\n\
+             why?"
+        );
+    }
+
+    #[test]
+    fn dialogs_of_other_versions_are_not_listed_but_cleared() {
+        let place = tempfile::tempdir().unwrap();
+        let keeper = keeper(place.path());
+        let question = exchange("a", "b", End::Whole).question_lines();
+        for version in 3..=5 {
+            let head = HEAD.replace('4', &version.to_string());
+            let file = place.path().join(format!("{version}.jsonl"));
+            fs::write(file, head + &question).unwrap();
+        }
+        let Done::Listed(entries) = keeper.ask(Job::List) else {
+            panic!();
+        };
+        let listed: Vec<_> = entries.iter().map(|entry| &entry.file).collect();
+        assert_eq!(listed, [&place.path().join("4.jsonl")]);
+        let counted = keeper.ask(Job::Count);
+        assert!(matches!(counted, Done::Counted { files: 3, .. }));
+        let cleared = keeper.ask(Job::Clear);
+        assert!(matches!(
+            cleared,
+            Done::Cleared {
+                deleted: 3,
+                left: 0
+            }
+        ));
     }
 
     #[test]
@@ -1063,7 +1332,7 @@ pub mod tests {
             note: Some("[yoke: soon]".into()),
         };
         let head = HEAD.to_owned();
-        let begun = head + &one.question_line() + &step.line() + &one.reply_line() + &step.line();
+        let begun = head + &one.question_lines() + &step.line() + &one.reply_line() + &step.line();
         let file = place.path().join("a.jsonl");
         // yoke ended after the second step.
         fs::write(&file, &begun).unwrap();

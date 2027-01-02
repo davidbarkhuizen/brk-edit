@@ -46,7 +46,7 @@ const TITLE: usize = 30;
 const LISTED: usize = 50;
 
 /// The most to attach at once, in bytes.
-const LARGEST: usize = 256_000;
+const LARGEST: u64 = 256_000;
 
 /// Marks a row whose inside is shown.
 const OPEN: char = '▾';
@@ -382,11 +382,7 @@ impl Dialog {
     fn system(&self, start: &Start, workspace: Option<&Path>) -> String {
         match self.system_sent() {
             Some((sent, model)) => system::renamed(sent, model, &start.model),
-            None if self.exchanges.is_empty() => {
-                system::prompt(&start.model, &start.instructions.text(workspace))
-            }
-            // From before there was one.
-            None => String::new(),
+            None => system::prompt(&start.model, &start.instructions.text(workspace)),
         }
     }
 
@@ -503,11 +499,7 @@ impl Dialog {
     /// What the end of a question without a reply means for what is sent next.
     fn ended(&self, exchange: &Exchange, why: &str, newest: bool) -> String {
         if !exchange.is_held() {
-            return if exchange.made_changes() && self.wants_tools() {
-                format!("[{why}: its changes were made, and it is part of what is sent next]")
-            } else {
-                format!("[{why}: not part of what is sent next]")
-            };
+            return format!("[{why}: not part of what is sent next]");
         }
         let then = if !self.wants_tools() {
             ", but not sent while tools are off"
@@ -1208,7 +1200,7 @@ impl App {
             tools,
             edits: start.edits || dialog.is_yolo(),
             yolo: dialog.is_yolo(),
-            keeps: true,
+            takes_images: None,
             note: dialog.note().filter(|_| tools != Tools::Off),
             boxes,
             served: dialog.served(),
@@ -1220,7 +1212,7 @@ impl App {
             end: None,
         };
         dialog.running = Some(running);
-        let line = exchange.question_line();
+        let line = exchange.question_lines();
         dialog.exchanges.push(exchange);
         dialog.version += 1;
         // Also if the user had scrolled up.
@@ -1308,11 +1300,11 @@ impl App {
             return;
         };
         let attached = self.attachments(file);
-        let size: usize = attached.iter().map(|a| a.text.len()).sum();
+        let size: u64 = attached.iter().map(|a| a.bytes).sum();
         if size == 0 || size > LARGEST {
             let why = match size {
                 0 => "empty".into(),
-                _ => format!("over {}", words::size(LARGEST as u64)),
+                _ => format!("over {}", words::size(LARGEST)),
             };
             let name = self.documents[file].name();
             self.notice = format!("not attached: {name} is {why}");
@@ -1344,8 +1336,7 @@ impl App {
         let selected = document.buffer.selections().iter().map(|s| s.range());
         let selected: Vec<_> = selected.filter(|range| !range.is_empty()).collect();
         if selected.is_empty() {
-            let text = rope.to_string();
-            return vec![Attachment { name, text }];
+            return vec![Attachment::text(name, rope.to_string())];
         }
         let part = |range: std::ops::Range<usize>| {
             let first = rope.char_to_line(range.start) + 1;
@@ -1355,10 +1346,7 @@ impl App {
             } else {
                 format!("lines {first}-{last}")
             };
-            Attachment {
-                name: format!("{name}, {lines}"),
-                text: rope.slice(range).to_string(),
-            }
+            Attachment::text(format!("{name}, {lines}"), rope.slice(range).to_string())
         };
         selected.into_iter().map(part).collect()
     }
@@ -1377,12 +1365,7 @@ impl App {
         let start = self.llm_start()?;
         let workspace = self.root();
         let dialog = self.document().dialog.as_ref()?;
-        let system = dialog.system(&start, workspace.as_deref());
-        if system.is_empty() {
-            self.notice = "this dialog is from before there was a system prompt".into();
-            return None;
-        }
-        Some(system)
+        Some(dialog.system(&start, workspace.as_deref()))
     }
 
     /// The last reply in the dialog in front, or says why there is none.

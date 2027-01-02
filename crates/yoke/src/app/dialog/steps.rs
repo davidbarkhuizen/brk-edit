@@ -293,9 +293,6 @@ impl Dialog {
             boxes.set(Toolbox::Workspace, set.state(Toolbox::Workspace));
         }
         if self.is_yolo() {
-            // Up to 0.6.0, yolo mode offered external-llm, which is not yoke's
-            // own any more.
-            boxes.drop_unset(&set, &self.served());
             boxes.offer_all(workspace.is_some());
         }
         boxes

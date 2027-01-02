@@ -20,7 +20,7 @@ pub fn prompt(model: &str, instructions: &str) -> String {
 }
 
 /// The prompt of a dialog that goes on with another model. Only the name
-/// changes, and nothing in a prompt from an older yoke, which had none.
+/// changes.
 pub fn renamed(prompt: &str, before: &str, now: &str) -> String {
     match prompt.strip_prefix(&line(before)) {
         Some(rest) => line(now) + rest,
@@ -44,6 +44,5 @@ mod tests {
         );
         assert_eq!(renamed(&told, "a:1", "b"), prompt("b", "Say a:1."));
         assert_eq!(renamed("You are here.", "a:1", "b"), "You are here.");
-        assert_eq!(renamed("", "a:1", "b"), "");
     }
 }

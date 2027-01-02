@@ -21,9 +21,9 @@ pub enum Toolbox {
 /// In the order in which a model sees them.
 const ALL: [Toolbox; 2] = [Toolbox::Workspace, Toolbox::Time];
 
-/// It was yoke's own up to 0.6.0. A tool server has it now, and a slip in its
-/// name is still explained.
-const FORMER: &str = "external-llm";
+/// A box of a tool server. yoke explains a slip in its name too, as in those of
+/// its own.
+const EXTERNAL: &str = "external-llm";
 
 impl Toolbox {
     pub fn named(name: &str) -> Option<Self> {
@@ -32,6 +32,8 @@ impl Toolbox {
 
     /// What a name that is not there was probably meant to be.
     pub fn meant(name: &str) -> Option<&'static str> {
+        // Otherwise it would be taken for the box of a tool server, and
+        // `project = "off"` would leave the files open to a model.
         if name == "project" {
             return Some(Self::Workspace.name());
         }
@@ -39,7 +41,7 @@ impl Toolbox {
             let slips = if known.len() > 5 { 2 } else { 1 };
             *known != name && distance(known, name) <= slips
         };
-        ALL.map(Self::name).into_iter().chain([FORMER]).find(near)
+        ALL.map(Self::name).into_iter().chain([EXTERNAL]).find(near)
     }
 
     pub fn name(self) -> &'static str {
@@ -161,13 +163,6 @@ impl Boxes {
                 self.set(toolbox, State::Offer);
             }
         }
-    }
-
-    /// Leaves out those of servers that are off in `set`, unless `served` has
-    /// them.
-    pub fn drop_unset(&mut self, set: &Self, served: &Served) {
-        self.others
-            .retain(|name, _| served.has(name) || set.others.contains_key(name));
     }
 
     /// Those that the model has opened in these calls are open.

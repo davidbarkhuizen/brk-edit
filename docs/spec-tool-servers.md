@@ -298,7 +298,7 @@ web = "off"
 
 **One rule changes:** yoke used to refuse a name that it does not know there. But it cannot tell a spelling mistake from a box of a server that does not run. So an unknown box is accepted, and the header of a dialog says `web: no server`. **A name that looks like a slip in one of yoke's own is still refused:** with `workspce = "off"`, the files would stay open to the model.
 
-**Yolo mode** offers yoke's own boxes that are off, as today. **It never offers one of a server that is off** (TOOL-78, for all servers). That now holds for `external-llm` too, also in a dialog of an older version to which yolo mode had offered it.
+**Yolo mode** offers yoke's own boxes that are off, as today. **It never offers one of a server that is off** (TOOL-78, for all servers). That holds for `external-llm` too.
 
 ## 9. What each side does
 

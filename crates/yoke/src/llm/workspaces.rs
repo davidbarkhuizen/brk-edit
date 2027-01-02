@@ -249,7 +249,7 @@ mod tests {
             ("workspce", "workspace"),
             ("worskpace", "workspace"),
             ("workspace2", "workspace"),
-            // The name up to 0.1.
+            // Not a slip, but it must not leave the workspace open.
             ("project", "workspace"),
             ("tme", "time"),
             ("times", "time"),
