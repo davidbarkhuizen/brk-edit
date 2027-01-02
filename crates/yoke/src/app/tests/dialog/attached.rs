@@ -1,6 +1,8 @@
 //! What goes with a message, and pasting into its box.
 
 use super::*;
+use crate::attach::Stays;
+use tempfile::TempDir;
 use yoke_tui::Taken;
 
 const LEFT: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
@@ -60,7 +62,7 @@ impl Run {
     fn sent(&self, index: usize) -> Vec<String> {
         let dialog = self.app.documents[index].dialog.as_ref().unwrap();
         let rows = dialog.attached_rows().into_iter();
-        rows.map(|row| format!("{} {}", row.name, row.says))
+        rows.map(|row| format!("{} {}{}", row.name, row.says, row.why))
             .collect()
     }
 
@@ -194,7 +196,7 @@ fn a_low_window_has_one_line_for_what_is_attached() {
     run.pastes(&lines(21));
     // Two rows are not of the dialog.
     let screen = run.screen_of(13);
-    assert!(screen[8].starts_with("─ attached: pasted text (1 KB) ──"));
+    assert!(screen[8].starts_with("─ attached: pasted text (text, 1 KB) ──"));
     assert!(run.app.places.crosses.is_empty());
     let screen = run.screen_of(14);
     assert!(screen[8].starts_with("─ attached ────"), "{screen:#?}");
@@ -273,20 +275,24 @@ fn the_menu_of_the_box_always_has_paste() {
         run.screen_of(24);
         run.menu()
     };
-    assert_eq!(menu(&mut run), ["Paste"]);
+    let attach = "Attach File to LLM Dialog…";
+    assert_eq!(menu(&mut run), ["Paste", attach]);
     run.pick("Paste");
     assert_eq!(run.app.notice, "nothing to paste here");
     let (remove, put) = ("Remove Attachment…", "Put Attachment in Message Box");
     run.pastes(&lines(21));
-    assert_eq!(menu(&mut run), ["Paste", remove, put]);
+    assert_eq!(menu(&mut run), ["Paste", attach, remove, put]);
     run.pick(put);
     assert_eq!(run.text(), lines(21));
-    assert_eq!(menu(&mut run), ["Paste", "Select All"]);
+    assert_eq!(menu(&mut run), ["Paste", "Select All", attach]);
     run.press("esc");
     run.pastes(&lines(21));
     menu(&mut run);
     run.pick(remove);
     assert!(run.sent(0).is_empty());
+    menu(&mut run);
+    run.pick(attach);
+    assert!(matches!(run.app.prompt, Some(Prompt::Attach(..))));
 }
 
 #[test]
@@ -683,7 +689,7 @@ fn the_messages_show_the_text_that_was_sent() {
     let (mut run, asked) = dialog();
     run.pastes(&format!("the beginning\n{}", lines(20)));
     run.exchange(&asked, "one", "two");
-    let screen = run.shows("▸ attached: pasted text (1 KB)");
+    let screen = run.shows("▸ attached: pasted text (text, 1 KB)");
     assert!(!screen.concat().contains("the beginning"));
     run.app.focus = Focus::Preview;
     while !run.screen().concat().contains("▸ attached") {
@@ -731,4 +737,493 @@ fn what_was_pasted_is_not_closed_without_asking() {
     run.press("ctrl+w");
     run.typed("d");
     assert_eq!(run.app.documents.len(), 2);
+}
+
+// ---- files ----
+
+/// A folder outside the workspace. Its name is not hidden, unlike that of other
+/// temporary folders.
+fn outside(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
+    let folder = tempfile::Builder::new().prefix("yoke-").tempdir().unwrap();
+    yoke_test::fill(folder.path(), files);
+    let path = folder.path().canonicalize().unwrap();
+    (folder, path)
+}
+
+impl Run {
+    /// Waits until nothing is being read or looked for.
+    #[track_caller]
+    fn has_read(&mut self) {
+        self.until("files", |app| {
+            let mut dialogs = app.documents.iter().filter_map(|d| d.dialog.as_ref());
+            app.wait.is_none() && dialogs.all(|dialog| dialog.reading_until().is_none())
+        });
+    }
+
+    /// As if the terminal had pasted this, which may be paths on a slow disk.
+    fn asks_disk(&mut self, text: &str) -> u64 {
+        self.app.last_id += 1;
+        let (number, id) = (self.app.last_id, self.app.document().id);
+        let until = Instant::now() + PASTE_WAIT;
+        self.app.wait = Some(Wait::Paths(number, id, until, text.into()));
+        number
+    }
+
+    fn updates(&mut self, update: Update) {
+        let id = self.app.documents[0].id;
+        self.app.handle(Message::Dialog(id, update));
+    }
+
+    fn finds(&mut self, number: u64, files: Result<Vec<PathBuf>, Stays>) {
+        self.updates(Update::Looked(number, files));
+    }
+
+    /// `Ctrl+V` after copying files in another program.
+    fn takes_files(&mut self, files: Vec<PathBuf>) {
+        let number = self.asks_desktop();
+        self.takes(number, Taken::Files(files));
+    }
+
+    /// Types into the prompt for a path, and waits until `Tab` has completed it.
+    #[track_caller]
+    fn completes(&mut self, typed: &str, expected: &str) {
+        let Some(Prompt::Attach(_, path)) = &mut self.app.prompt else {
+            panic!("did not ask");
+        };
+        path.field.set(typed);
+        self.event(Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+        self.until(expected, |app| {
+            matches!(&app.prompt, Some(Prompt::Attach(_, path)) if path.field.text() == expected)
+        });
+    }
+}
+
+#[test]
+fn files_dragged_into_the_terminal_are_attached() {
+    let (mut run, asked) = dialog();
+    let (_folder, place) = outside(&[("my notes.txt", "one\n"), ("b c.zip", "\0"), ("it's", "x")]);
+    let at = place.display();
+    run.typed("a");
+    // Some terminals use no quotes, and a blank can follow.
+    run.pastes(&format!("{at}/my notes.txt "));
+    // Keys wait until it is known what it is.
+    assert!(run.app.wait.is_some());
+    run.typed("b");
+    run.has_read();
+    run.pastes(&format!("'{at}/b c.zip' '{at}/it'\\''s' "));
+    run.has_read();
+    run.pastes(&format!("file://{at}/b%20c.zip"));
+    run.has_read();
+    assert_eq!(run.text(), "ab");
+    let rows = run.sent(0);
+    let shown = crate::app::shown(&place);
+    assert_eq!(
+        rows[0],
+        format!("my notes.txt text, 1 line, 1 KB, in {shown} → as text")
+    );
+    let why = "only name, type and size: yoke can only send text in UTF-8";
+    assert_eq!(rows[1], format!("b c.zip zip, 1 KB, in {shown} → {why}"));
+    assert!(rows[2].starts_with("it's text, 1 line,"), "{rows:?}");
+    assert_eq!(rows[3], rows[1]);
+    // The model gets to know no folder.
+    run.press("enter");
+    let body = next(&asked).body;
+    let text =
+        r#""my notes.txt:\n```\none\n```\n\nb c.zip (zip, 1 KB): yoke did not send the content."#;
+    assert!(body.contains(text), "{body}");
+    let folder = place.file_name().unwrap().to_str().unwrap();
+    assert!(!body.contains(folder), "{body}");
+}
+
+#[test]
+fn a_dragged_file_can_be_a_path_in_the_box() {
+    let (mut run, _asked) = dialog();
+    let (_folder, place) = outside(&[("a b.txt", "x")]);
+    let path = place.join("a b.txt").display().to_string();
+    run.pastes(&format!("'{path}' "));
+    run.has_read();
+    // It is still elsewhere, so closing does not ask.
+    assert!(!run.app.document().modified());
+    run.palette(Command::PutAttachment);
+    assert_eq!((run.text(), run.sent(0).len()), (path.clone(), 0));
+    run.press("ctrl+z");
+    // The same for a copied file, but not for one that was chosen.
+    run.takes_files(vec![place.join("a b.txt")]);
+    run.has_read();
+    run.palette(Command::PutAttachment);
+    assert_eq!(run.text(), path);
+}
+
+#[test]
+fn a_mere_paste_attaches_nothing_private() {
+    let (mut run, _asked) = dialog();
+    let (_folder, place) = outside(&[(".keys/id", "secret"), ("a", "x")]);
+    let hidden = place.join(".keys/id");
+    let notice = "not attached: hidden or ignored. Use Attach File";
+    let path = hidden.display().to_string();
+    run.pastes(&path);
+    run.typed("!");
+    run.has_read();
+    assert_eq!((run.text(), run.sent(0).len()), (format!("{path}!"), 0));
+    assert_eq!(run.app.notice, notice);
+    run.pastes("/proc/self/environ");
+    run.has_read();
+    assert!(run.text().ends_with("!/proc/self/environ"));
+    let system = "not attached: in a folder of the system. Use Attach File";
+    assert_eq!(run.app.notice, system);
+    // By `Ctrl+V`, even the path of an ordinary file stays text.
+    run.press("ctrl+a");
+    run.press("delete");
+    let number = run.asks_desktop();
+    let plain = place.join("a").display().to_string();
+    run.takes_text(number, &plain);
+    assert!(run.app.wait.is_none());
+    assert_eq!((run.text(), run.sent(0).len()), (plain, 0));
+    // A file that was copied or chosen is meant.
+    run.takes_files(vec![hidden.clone()]);
+    run.app.attach_typed(run.app.documents[0].id, &path);
+    run.has_read();
+    assert!(
+        run.sent(0)
+            .iter()
+            .all(|row| row.starts_with("id text, 1 line"))
+    );
+    assert_eq!(run.sent(0).len(), 2);
+}
+
+#[test]
+fn text_that_only_begins_like_a_path_goes_into_the_box() {
+    let (mut run, _asked) = dialog();
+    // Without a slash at the start, nothing waits.
+    for text in ["a /b", "// a comment", "/a b\nc"] {
+        run.pastes(text);
+        assert!(run.app.wait.is_none(), "{text}");
+        assert_eq!(run.text(), text);
+        run.press("ctrl+z");
+    }
+    run.pastes("/etc/hosts is wrong");
+    run.typed("!");
+    run.has_read();
+    assert_eq!(run.text(), "/etc/hosts is wrong!");
+    run.press("ctrl+a");
+    run.press("delete");
+    // Long text of this kind is attached.
+    let long = format!("/{}", "x ".repeat(1_500));
+    run.pastes(&long);
+    run.has_read();
+    assert!(run.sent(0)[0].starts_with("pasted text text, 1 line"));
+    // Elsewhere, a path is text at once.
+    run.app.open(run.path("a.txt"), false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.pastes("/etc/hosts");
+    assert!(run.app.wait.is_none());
+    assert_eq!(run.text(), "/etc/hoststext\n");
+}
+
+#[test]
+fn a_slow_look_at_paths_gets_a_row() {
+    let (mut run, _asked) = dialog();
+    let (_folder, place) = outside(&[("a", "x"), ("b", "x")]);
+    run.until("rest", |app| app.deadline().is_none());
+    let number = run.asks_disk("/a");
+    assert!(run.app.deadline().unwrap() <= Instant::now() + PASTE_WAIT);
+    run.typed("x");
+    run.later(PASTE_WAIT);
+    assert!(run.app.wait.is_none());
+    assert_eq!(
+        (run.text(), run.sent(0)),
+        ("x".into(), vec!["paths → looking …".into()])
+    );
+    assert!(run.screen()[7].starts_with("─ attached: paths (looking …) ─"));
+    run.press("enter");
+    assert_eq!(run.app.notice, "still reading paths");
+    run.pastes(&lines(21));
+    // What is text after all never goes to the cursor now.
+    run.finds(number, Err(Stays::NoFiles));
+    assert_eq!(run.text(), "x");
+    let rows = run.sent(0);
+    assert!(
+        rows[0].starts_with("pasted text 2 text, 1 line, 1 KB"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[1].starts_with("pasted text text, 21 lines"),
+        "{rows:?}"
+    );
+    // Nor does what stays text for another reason.
+    let number = run.asks_disk("/b");
+    run.later(PASTE_WAIT);
+    run.finds(number, Err(Stays::Private("hidden or ignored")));
+    assert!(run.app.notice.contains("Use Attach File"));
+    assert_eq!((run.text(), run.sent(0).len()), ("x".into(), 3));
+    // Files take the place of the row.
+    run.press("ctrl+home");
+    for _ in 0..3 {
+        run.press("backspace");
+    }
+    let number = run.asks_disk("/a /b");
+    run.later(PASTE_WAIT);
+    run.pastes(&lines(21));
+    run.finds(number, Ok(vec![place.join("a"), place.join("b")]));
+    assert!(run.app.deadline().is_some());
+    run.has_read();
+    let names: Vec<_> = front(&run.app).attached_rows().into_iter().collect();
+    let names: Vec<_> = names.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "pasted text"]);
+}
+
+#[test]
+fn paths_that_are_never_found_are_text() {
+    let (mut run, _asked) = dialog();
+    let number = run.asks_disk("/a");
+    run.later(PASTE_WAIT);
+    run.press("alt+y");
+    assert!(run.app.deadline().unwrap() <= Instant::now() + GIVEN_UP);
+    run.later(GIVEN_UP - Duration::from_secs(1));
+    assert_eq!(run.sent(0), ["paths → looking …"]);
+    run.later(GIVEN_UP);
+    assert_eq!((run.text(), run.sent(1).len()), (String::new(), 0));
+    assert!(run.sent(0)[0].starts_with("pasted text text, 1 line"));
+    // A later answer changes nothing.
+    run.finds(number, Ok(vec!["/a".into()]));
+    assert!(run.sent(0)[0].starts_with("pasted text text, 1 line"));
+}
+
+#[test]
+fn a_look_at_paths_ends_with_its_row_or_dialog() {
+    let (mut run, _asked) = dialog();
+    let number = run.asks_disk("/a");
+    run.later(PASTE_WAIT);
+    run.press("backspace");
+    run.finds(number, Err(Stays::NoFiles));
+    assert!(run.sent(0).is_empty());
+    // A question has come up meanwhile.
+    for late in [false, true] {
+        let number = run.asks_disk("/a");
+        run.app
+            .ask("Sure?".into(), vec![('y', "Yes", Action::ClearDialogs)]);
+        if late {
+            run.later(PASTE_WAIT);
+        }
+        run.finds(number, Err(Stays::NoFiles));
+        assert!(run.app.wait.is_none() && asks(&run.app));
+        run.press("esc");
+        assert_eq!((run.text(), run.sent(0).len()), (String::new(), 1));
+        run.press("backspace");
+    }
+    // The dialog is closed: the keys must work again.
+    run.press("alt+y");
+    run.asks_disk("/a");
+    run.typed("x");
+    let id = run.app.document().id;
+    run.app.close_document(id);
+    run.later(PASTE_WAIT);
+    assert!(run.app.wait.is_none() && run.app.held.is_empty());
+    assert_eq!((run.text(), run.sent(0).len()), ("x".into(), 0));
+}
+
+#[test]
+fn a_paste_that_tmux_knows_better_can_be_files() {
+    let (mut run, _asked) = dialog();
+    let (_folder, place) = outside(&[("a", "x")]);
+    run.app.clipboard_asked = 1;
+    let until = Instant::now() + PASTE_WAIT;
+    let text = place.join("a").display().to_string();
+    let id = run.app.document().id;
+    run.app.wait = Some(Wait::Original(until, format!("{text}\r\r"), Some(id)));
+    run.typed("y");
+    run.later(PASTE_WAIT);
+    // The next wait has begun, and still holds the keys.
+    assert!(matches!(run.app.wait, Some(Wait::Paths(..))));
+    assert_eq!(run.text(), "");
+    run.has_read();
+    assert_eq!((run.text(), run.sent(0).len()), ("y".into(), 1));
+}
+
+#[test]
+fn copied_files_are_attached_also_if_they_come_late() {
+    let (mut run, _asked) = dialog();
+    let (_folder, place) = outside(&[("a b.txt", "x"), ("c", "x")]);
+    let files = vec![place.join("a b.txt"), place.join("c")];
+    for late in [false, true] {
+        let number = run.asks_desktop();
+        run.typed("k");
+        if late {
+            run.later(PASTE_WAIT);
+        }
+        run.takes(number, Taken::Files(files.clone()));
+        assert!(run.app.wait.is_none());
+        run.press("enter");
+        assert_eq!(run.app.notice, "still reading a b.txt");
+        run.has_read();
+        assert_eq!(run.sent(0).len(), 2);
+        run.press("ctrl+home");
+        run.press("backspace");
+        run.press("backspace");
+    }
+    assert_eq!(run.text(), "kk");
+    // Its dialog was closed.
+    let number = run.asks_desktop();
+    let id = run.app.document().id;
+    run.app.close_document(id);
+    run.takes(number, Taken::Files(files));
+    assert!(run.app.wait.is_none() && run.app.documents[0].dialog.is_none());
+}
+
+#[test]
+fn more_files_than_there_is_room_for_are_not_attached() {
+    let (mut run, _asked) = dialog();
+    let (_folder, place) = outside(&[("a", "x")]);
+    let full = "not attached: 10 are the most for a message";
+    let file = place.join("a");
+    run.takes_files(vec![file.clone(); 11]);
+    assert_eq!((&*run.app.notice, run.sent(0).len()), (full, 0));
+    run.takes_files(vec![file.clone(); 9]);
+    run.has_read();
+    run.app.notice.clear();
+    // Pasted paths are still worth something as text.
+    for count in [2, 11] {
+        let text = format!("{} ", file.display()).repeat(count);
+        run.pastes(&text);
+        run.has_read();
+        assert_eq!((&*run.app.notice, run.sent(0).len()), (full, 9));
+        assert_eq!(run.text(), text);
+        run.press("ctrl+z");
+    }
+    run.takes_files(vec![file]);
+    run.has_read();
+    assert_eq!(run.sent(0).len(), 10);
+}
+
+#[test]
+fn files_that_are_read_in_order_each_have_their_time() {
+    let (mut run, _asked) = dialog();
+    let (_folder, place) = outside(&[("a", "x")]);
+    let limit = Duration::from_secs(10);
+    // What the thread says waits until the test handles it.
+    run.takes_files(vec![place.join("a"); 5]);
+    let until = |run: &Run| front(&run.app).reading_until();
+    let begun = until(&run).unwrap();
+    assert!(run.app.deadline().unwrap() <= begun);
+    // Removing the one that is slow does not let the others wait for ever.
+    run.app.remove_row(run.app.last_id - 4);
+    assert_eq!(until(&run), Some(begun));
+    let files = run.app.last_id - 5;
+    run.updates(Update::Reads(files + 100));
+    assert_eq!(until(&run), Some(begun));
+    run.updates(Update::Reads(files));
+    assert!(until(&run).unwrap() > begun);
+    run.later(limit - Duration::from_secs(1));
+    assert_eq!(run.sent(0), ["a → reading …"; 4]);
+    run.later(limit);
+    assert!(run.sent(0).is_empty());
+    assert_eq!(
+        run.app.notice,
+        "not attached: 4 files cannot be read in time"
+    );
+    run.takes_files(vec![place.join("a")]);
+    run.later(limit);
+    assert_eq!(run.app.notice, "not attached: a cannot be read in time");
+    // The answers find no row any more.
+    run.app.notice.clear();
+    let mut left = 6;
+    while left > 0 {
+        let message = run.messages.recv_timeout(WAIT).unwrap();
+        left -= usize::from(matches!(message, Message::Dialog(_, Update::Read(..))));
+        run.app.handle(message);
+    }
+    assert!(run.sent(0).is_empty() && run.app.notice.is_empty());
+}
+
+#[test]
+fn a_file_that_cannot_be_attached_says_why() {
+    let (mut run, _asked) = dialog();
+    let large = "x".repeat(256_001);
+    let (_folder, place) = outside(&[("empty", ""), ("big\nname", &large), ("a", "x")]);
+    for (name, why) in [
+        ("empty", "empty is empty"),
+        ("none", "none does not exist"),
+        ("big\nname", "big␊name is over 256 KB"),
+    ] {
+        run.takes_files(vec![place.join(name), place.join("a")]);
+        run.has_read();
+        assert_eq!(run.app.notice, format!("not attached: {why}"));
+        // The others stay.
+        assert_eq!(run.sent(0).len(), 1);
+        run.press("backspace");
+    }
+}
+
+#[test]
+fn a_row_says_where_a_link_leads() {
+    let (mut run, _asked) = dialog();
+    run.open_workspace();
+    let name = "a-folder-with-a-long-name/real.txt";
+    let (_folder, place) = outside(&[(name, "x")]);
+    fs::create_dir(run.path("sub")).unwrap();
+    fs::write(run.path("sub/in.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(place.join(name), run.path("link")).unwrap();
+    run.takes_files(vec![run.path("sub/in.txt"), run.path("link")]);
+    run.has_read();
+    let rows = run.sent(0);
+    assert_eq!(rows[0], "in.txt text, 1 line, 1 KB → as text");
+    let leads = "link text, 1 line, 1 KB, leads to …lder-with-a-long-name/real.txt → as text";
+    assert_eq!(rows[1], leads);
+}
+
+#[test]
+fn a_file_is_attached_by_its_path() {
+    let (mut run, asked) = dialog();
+    run.open_workspace();
+    yoke_test::fill(&run.place, &[("docs/.hidden notes.md", "one\n")]);
+    run.typed("why?");
+    run.palette(Command::AttachFile);
+    let Some(Prompt::Attach(_, path)) = &run.app.prompt else {
+        panic!("did not ask");
+    };
+    assert_eq!(path.field.text(), format!("{}/", run.place.display()));
+    // From the folder of the workspace, whatever yoke was started in.
+    run.completes("docs/.h", "docs/.hidden notes.md");
+    run.press("enter");
+    assert!(run.app.prompt.is_none());
+    run.has_read();
+    assert_eq!(
+        run.sent(0),
+        [".hidden notes.md text, 1 line, 1 KB → as text"]
+    );
+    run.palette(Command::AttachFile);
+    run.press("enter");
+    run.has_read();
+    assert!(run.app.notice.ends_with(" is not a regular file"));
+    // What was chosen is not a paste.
+    run.palette(Command::PutAttachment);
+    assert_eq!(run.app.notice, "nothing that was pasted is attached");
+    run.press("enter");
+    let body = next(&asked).body;
+    assert!(
+        body.contains(r#"".hidden notes.md:\n```\none\n```\n\nwhy?""#),
+        "{body}"
+    );
+
+    run.app.open(run.path("a.txt"), false);
+    run.until("open", |app| app.documents.len() == 2);
+    run.palette(Command::AttachFile);
+    assert_eq!(run.app.notice, "only in an LLM dialog");
+}
+
+#[test]
+fn a_reason_takes_no_room_from_the_names() {
+    let (mut run, _asked) = dialog();
+    run.open_workspace();
+    fs::write(run.path("a-long-name.txt"), "x").unwrap();
+    fs::write(run.path("b.zip"), "\0").unwrap();
+    run.takes_files(vec![run.path("a-long-name.txt"), run.path("b.zip")]);
+    run.has_read();
+    let rows = run.attached();
+    assert!(
+        rows[0].starts_with("a-long-name.txt  text, 1 line"),
+        "{rows:?}"
+    );
+    let cut = "b.zip            zip, 1 KB → only name, type and size: yoke can on… ×";
+    assert_eq!(rows[1], cut);
 }

@@ -799,7 +799,7 @@ fn files_and_selections_are_attached() {
         .set_selections(vec![Selection::at(0)]);
     run.app.run_command(Command::Attach);
     let rule = |run: &mut Run| run.screen()[7].clone();
-    let expected = "─ attached: a.txt, lines 1-2 (1 KB); a.txt (1 KB) ───";
+    let expected = "─ attached: a.txt, lines 1-2 (text, 1 KB); a.txt (text, 1 KB) ───";
     assert!(rule(&mut run).starts_with(expected), "{}", rule(&mut run));
     run.press("enter");
     assert!(run.app.notice.contains("write a message"));
@@ -812,7 +812,7 @@ fn files_and_selections_are_attached() {
     let first = next(&asked);
     let sent = r#""a.txt, lines 1-2:\n```\none\ntwo\n```\n\nwhy?""#;
     assert!(first.body.contains(sent), "{}", first.body);
-    let screen = run.shows("▸ attached: a.txt, lines 1-2 (1 KB)");
+    let screen = run.shows("▸ attached: a.txt, lines 1-2 (text, 1 KB)");
     assert!(screen[7].starts_with("────"), "{screen:#?}");
     // It comes back with its question.
     run.press("esc");
@@ -852,7 +852,7 @@ fn a_reply_can_be_copied_or_opened() {
     let mut run = start(&[("a.txt", "x")], &["a.txt"]);
     run.app.run_command(Command::Attach);
     assert!(run.app.document().dialog.is_some());
-    assert!(run.screen()[7].contains("attached: a.txt (1 KB)"));
+    assert!(run.screen()[7].contains("attached: a.txt (text, 1 KB)"));
 }
 
 #[test]
@@ -1082,7 +1082,10 @@ fn a_mark_says_that_there_is_more_below() {
     assert!(!run.screen().concat().contains(MORE));
     run.mouse(MouseEventKind::ScrollUp, 3, 3);
     let line = run.screen()[7].clone();
-    assert!(line.starts_with("─ attached: a.txt (1 KB) ─"), "{line}");
+    assert!(
+        line.starts_with("─ attached: a.txt (text, 1 KB) ─"),
+        "{line}"
+    );
     assert!(line.trim_end().ends_with(MORE), "{line}");
     let mut terminal = Terminal::new(TestBackend::new(24, 12)).unwrap();
     terminal.draw(|frame| run.app.draw(frame)).unwrap();

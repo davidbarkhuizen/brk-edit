@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use yoke_llm::{Call, Kind, Usage};
+use yoke_tui::printable;
 
 use crate::approval::{By, Decision, Verdict};
 use crate::disk::Id;
@@ -86,7 +87,9 @@ impl Attachment {
 
     /// As the model gets it.
     pub fn sent(&self) -> String {
-        let Self { name, what, .. } = self;
+        let Self { what, .. } = self;
+        // A name with a line end could look like other text.
+        let name = printable(&self.name);
         match (&self.content, self.note.as_deref()) {
             (Content::Text(text), _) => format!("{name}:\n{}", block("", text)),
             // No image is sent yet.
@@ -1174,6 +1177,26 @@ pub mod tests {
             "[yoke: before]\n\na.rs, line 2:\n```\nx\n```\n\n\
              b.md:\n`````\n```\ncode\n````\n`````\n\nwhy?"
         );
+    }
+
+    #[test]
+    fn a_name_cannot_look_like_other_text() {
+        for end in [
+            '\n', '\r', '\u{85}', '\u{2028}', '\u{2029}', '\u{1b}', '\u{202e}',
+        ] {
+            let name = format!("a:{end}```{end}b");
+            let text = Attachment::text(name.clone(), "x".into());
+            let other = Attachment {
+                content: Content::Nothing,
+                ..text.clone()
+            };
+            let first = text.sent();
+            let first = first.strip_suffix("\n```\nx\n```").unwrap();
+            for sent in [first, &other.sent()] {
+                assert!(!sent.contains(end) && sent.starts_with("a:"), "{sent:?}");
+                assert_eq!(sent.lines().count(), 1, "{sent:?}");
+            }
+        }
     }
 
     fn image(name: &str, format: ImageFormat, base64: &str) -> Attachment {

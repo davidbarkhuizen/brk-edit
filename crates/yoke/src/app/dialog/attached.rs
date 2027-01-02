@@ -1,18 +1,20 @@
 //! What goes with the next message of a dialog: the rows above the box, the
 //! ways into them, and the clipboard for the box.
 
-use std::slice;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use yoke_core::{Selection, join, with_line_ends};
 use yoke_tui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use yoke_tui::{Taken, printable};
 
-use super::Dialog;
-use crate::app::{App, Focus, PASTE_WAIT, Wait};
+use super::{Dialog, Update};
+use crate::app::{App, Focus, PASTE_WAIT, Wait, shown, shown_folder};
+use crate::attach::{self, Found, Stays, Way};
+use crate::config::expand;
 use crate::dialogs::{Attachment, Content};
 use crate::disk::Id;
-use crate::prompt::{Action, Item, List, Prompt};
+use crate::prompt::{Action, Item, List, PathField, Prompt};
 use crate::tools;
 use crate::words::{count, label, size};
 
@@ -29,11 +31,19 @@ const LARGEST: usize = 256_000;
 /// The most rows, without the one that says how many more there are.
 pub const ROWS: usize = 4;
 
-/// How long the desktop's clipboard may take once it has a row.
+/// How long the desktop's clipboard, or a look at paths, may take once it has a
+/// row.
 const SLOW: Duration = Duration::from_secs(14);
+
+/// How long reading one file may take.
+const FILE: Duration = Duration::from_secs(10);
+
+/// The most of a folder in a row, in characters.
+const PLACE: usize = 30;
 
 const PASTED: &str = "pasted text";
 const CLIPBOARD: &str = "clipboard";
+const PATHS: &str = "paths";
 const NO_ANSWER: &str = "the clipboard does not answer";
 const NOTHING: &str = "nothing to paste here";
 
@@ -42,18 +52,50 @@ pub struct Pending {
     /// Of the row, and of the question to the clipboard that it waits for. No
     /// two in yoke are the same, so a late answer finds its row, or none.
     number: u64,
-    /// What goes into the box instead. None if it was not pasted.
-    origin: Option<String>,
+    origin: Origin,
     state: State,
+}
+
+/// Where it comes from. The model hears nothing of this.
+enum Origin {
+    /// From a tab, or with a question that came back.
+    Elsewhere,
+    Pasted(String),
+    File {
+        path: PathBuf,
+        way: Way,
+        /// What the row says about where it is.
+        place: String,
+    },
 }
 
 enum State {
     /// It is given up then.
     Reading {
-        name: String,
+        what: Reading,
         until: Instant,
     },
     Ready(Attachment),
+}
+
+enum Reading {
+    Clipboard,
+    /// Whether this text, which was pasted, is only paths of files.
+    Paths(String),
+    /// Files with the same number are read one after the other.
+    File {
+        batch: u64,
+        name: String,
+    },
+}
+
+impl Reading {
+    fn says(&self) -> &'static str {
+        match self {
+            Self::Paths(_) => "looking …",
+            Self::Clipboard | Self::File { .. } => "reading …",
+        }
+    }
 }
 
 /// How one of them is shown, safe to show.
@@ -62,10 +104,12 @@ pub struct AttachedRow {
     pub name: String,
     /// What it is, and what the model gets.
     pub says: String,
+    /// Goes on with why that is not more, if there is room for it.
+    pub why: String,
 }
 
 impl Pending {
-    fn ready(number: u64, origin: Option<String>, attachment: Attachment) -> Self {
+    fn ready(number: u64, origin: Origin, attachment: Attachment) -> Self {
         Self {
             number,
             origin,
@@ -76,8 +120,8 @@ impl Pending {
     /// One that comes back with its question.
     pub fn again(number: u64, attachment: Attachment) -> Self {
         let origin = match &attachment.content {
-            Content::Text(text) if is_pasted(&attachment.name) => Some(text.clone()),
-            _ => None,
+            Content::Text(text) if is_pasted(&attachment.name) => Origin::Pasted(text.clone()),
+            _ => Origin::Elsewhere,
         };
         Self::ready(number, origin, attachment)
     }
@@ -92,8 +136,22 @@ impl Pending {
 
     fn name(&self) -> &str {
         match &self.state {
-            State::Reading { name, .. } => name,
+            State::Reading { what, .. } => match what {
+                Reading::Clipboard => CLIPBOARD,
+                Reading::Paths(_) => PATHS,
+                Reading::File { name, .. } => name,
+            },
             State::Ready(attachment) => &attachment.name,
+        }
+    }
+
+    /// What goes into the box instead. None if it was not pasted.
+    fn for_box(&self) -> Option<String> {
+        match &self.origin {
+            Origin::Pasted(text) => Some(text.clone()),
+            Origin::File { way, .. } if *way == Way::Chosen => None,
+            Origin::File { path, .. } => Some(path.to_string_lossy().into_owned()),
+            Origin::Elsewhere => None,
         }
     }
 
@@ -119,7 +177,7 @@ impl Pending {
 /// Whether more can go with a message, or why not. Every way in asks this.
 fn room(waiting: &[Pending], new: &[Pending], name: &str) -> Result<(), String> {
     if waiting.len() + new.len() > MOST {
-        return Err(format!("not attached: {MOST} are the most for a message"));
+        return Err(too_many());
     }
     let bytes = |all: &[Pending]| all.iter().map(|p| p.text().len()).sum::<usize>();
     let (before, more) = (bytes(waiting), bytes(new));
@@ -132,6 +190,10 @@ fn room(waiting: &[Pending], new: &[Pending], name: &str) -> Result<(), String> 
     } else {
         Ok(())
     }
+}
+
+fn too_many() -> String {
+    format!("not attached: {MOST} are the most for a message")
 }
 
 /// Whether a paste is too long for the box. A line end at the very end begins
@@ -165,11 +227,16 @@ impl Dialog {
         let used = self.usage().map_or(0, tools::used);
         let mut all = 0;
         let row = |pending: &Pending| {
+            let mut why = String::new();
             let says = match &pending.state {
-                State::Reading { .. } => "→ reading …".into(),
+                State::Reading { what, .. } => format!("→ {}", what.says()),
                 State::Ready(attachment) => {
                     let what = printable(&attachment.what);
                     let size = size(attachment.bytes);
+                    let place = match &pending.origin {
+                        Origin::File { place, .. } => place,
+                        _ => "",
+                    };
                     match &attachment.content {
                         Content::Text(text) => {
                             let lines = count(text.lines().count(), "line", "lines");
@@ -187,10 +254,13 @@ impl Dialog {
                                 }
                                 None => String::new(),
                             };
-                            format!("{what}, {lines}, {size} → as text{share}")
+                            format!("{what}, {lines}, {size}{place} → as text{share}")
                         }
                         Content::Image(_) | Content::Nothing => {
-                            format!("{what}, {size} → only name, type and size")
+                            if let Some(note) = &attachment.note {
+                                why = format!(": {}", printable(note.trim_end_matches('.')));
+                            }
+                            format!("{what}, {size}{place} → only name, type and size")
                         }
                     }
                 }
@@ -199,6 +269,7 @@ impl Dialog {
                 number: pending.number,
                 name: printable(pending.name()),
                 says,
+                why,
             }
         };
         self.attached.iter().map(row).collect()
@@ -207,7 +278,9 @@ impl Dialog {
     /// The same in one line, if there is no room for rows, or nothing.
     pub fn attached_line(&self) -> String {
         let label = |pending: &Pending| match &pending.state {
-            State::Reading { name, .. } => format!("{} (reading …)", printable(name)),
+            State::Reading { what, .. } => {
+                format!("{} ({})", printable(pending.name()), what.says())
+            }
             State::Ready(attachment) => label(attachment),
         };
         let labels: Vec<_> = self.attached.iter().map(label).collect();
@@ -228,13 +301,33 @@ impl Dialog {
         self.attached.iter().filter_map(Pending::until).min()
     }
 
+    /// The next of these files is being read, and has all the time for itself.
+    pub(super) fn reads(&mut self, files: u64) {
+        for row in &mut self.attached {
+            if let State::Reading {
+                what: Reading::File { batch, .. },
+                until,
+            } = &mut row.state
+                && *batch == files
+            {
+                *until = Instant::now() + FILE;
+            }
+        }
+    }
+
     pub fn has_attached(&self) -> bool {
         !self.attached.is_empty()
     }
 
     /// Whether something attached can go into the box instead.
+    pub fn has_for_box(&self) -> bool {
+        self.attached.iter().any(|p| p.for_box().is_some())
+    }
+
+    /// Whether there is pasted text, which may be nowhere else. Files are.
     pub fn has_pasted(&self) -> bool {
-        self.attached.iter().any(|p| p.origin.is_some())
+        let mut origins = self.attached.iter().map(|p| &p.origin);
+        origins.any(|origin| matches!(origin, Origin::Pasted(_)))
     }
 
     fn place(&self, number: u64) -> Option<usize> {
@@ -291,12 +384,15 @@ impl App {
                 (id, None)
             }
             _ => match self.remove_row(number) {
-                Some((id, place)) => (id, Some(place)),
+                Some((id, place, _)) => (id, Some(place)),
                 // The row was removed, or its dialog was closed.
                 None => return Ok(()),
             },
         };
         let pieces = match taken {
+            Taken::Files(files) => {
+                return self.attach_files(id, late.unwrap_or(usize::MAX), files, Way::Copied);
+            }
             Taken::Text(text) => self.clipboard.paste(Some(text)),
             Taken::Nothing => return Err(NOTHING.into()),
             Taken::Failed => return Err(NO_ANSWER.into()),
@@ -317,11 +413,60 @@ impl App {
         }
     }
 
-    /// Takes text that was pasted for the box of this dialog and came in time.
-    /// It only goes to the cursor if that box is still in front.
-    pub(in crate::app) fn take_text(&mut self, id: Id, pieces: &[String]) {
-        let result = self.take_in_time(id, pieces);
-        self.say_if_refused(result);
+    /// Takes text that the terminal has pasted for the box of this dialog. Files
+    /// that are dragged into the terminal come as their paths.
+    pub(in crate::app) fn take_from_terminal(&mut self, id: Id, text: String) {
+        let Some(paths) = attach::paths(&text) else {
+            let result = self.take_in_time(id, &[text]);
+            self.say_if_refused(result);
+            return;
+        };
+        self.last_id += 1;
+        let number = self.last_id;
+        self.wait = Some(Wait::Paths(number, id, Instant::now() + PASTE_WAIT, text));
+        self.in_background(id, move |send| {
+            send(Update::Looked(number, attach::look(&paths, MOST)));
+        });
+    }
+
+    /// It is known what the paths in a paste are. What is text after all goes
+    /// where other text would.
+    pub(in crate::app) fn looked(&mut self, number: u64, files: Result<Vec<PathBuf>, Stays>) {
+        let (id, text, late) = match self.wait.take() {
+            Some(Wait::Paths(asked, id, _, text)) if asked == number => (id, text, None),
+            other => {
+                self.wait = other;
+                let Some((id, place, row)) = self.remove_row(number) else {
+                    return;
+                };
+                let State::Reading {
+                    what: Reading::Paths(text),
+                    ..
+                } = row.state
+                else {
+                    return;
+                };
+                (id, text, Some(place))
+            }
+        };
+        let attached = match files {
+            Ok(files) => {
+                let place = late.unwrap_or(usize::MAX);
+                let attached = self.attach_files(id, place, files, Way::Pasted);
+                if attached.is_ok() {
+                    return;
+                }
+                attached
+            }
+            Err(Stays::NoFiles) => Ok(()),
+            Err(Stays::Private(why)) => Err(format!("not attached: {why}. Use Attach File")),
+            Err(Stays::TooMany) => Err(too_many()),
+        };
+        let pasted = match late {
+            None => self.take_in_time(id, &[text]),
+            Some(place) => self.attach_text(id, number, place, &[text]),
+        };
+        self.say_if_refused(pasted.and(attached));
     }
 
     fn take_in_time(&mut self, id: Id, pieces: &[String]) -> Result<(), String> {
@@ -349,50 +494,189 @@ impl App {
         // One of them is free, as there is one more than there are rows.
         let mut names = (1..=dialog.attached.len() + 1).map(pasted_name);
         let name = names.find(is_free).unwrap_or_default();
-        let new = Pending::ready(number, Some(text.clone()), Attachment::text(name, text));
-        room(&dialog.attached, slice::from_ref(&new), "the pasted text")?;
+        let origin = Origin::Pasted(text.clone());
+        let new = Pending::ready(number, origin, Attachment::text(name, text));
+        self.add_rows(id, place, vec![new], "the pasted text")
+    }
+
+    /// Adds all of them at this place, or says why there is no room.
+    fn add_rows(
+        &mut self,
+        id: Id,
+        place: usize,
+        new: Vec<Pending>,
+        name: &str,
+    ) -> Result<(), String> {
+        let Some(dialog) = self.dialog(id) else {
+            return Ok(());
+        };
+        room(&dialog.attached, &new, name)?;
         let place = place.min(dialog.attached.len());
-        dialog.attached.insert(place, new);
+        dialog.attached.splice(place..place, new);
         Ok(())
     }
 
-    /// Lets the user go on without a clipboard that is slow, and gives up one
-    /// that is silent.
+    /// Lets the user go on without a clipboard or a disk that is slow, and gives
+    /// up one that is silent.
     pub(in crate::app) fn end_slow_reading(&mut self, now: Instant) {
-        if let Some(Wait::Take(number, id, until)) = self.wait
-            && until <= now
-        {
-            self.wait = None;
+        let slow = match self.wait.take() {
+            Some(Wait::Take(number, id, until)) if until <= now => {
+                Some((number, id, until, Reading::Clipboard))
+            }
+            Some(Wait::Paths(number, id, until, text)) if until <= now => {
+                Some((number, id, until, Reading::Paths(text)))
+            }
+            other => {
+                self.wait = other;
+                None
+            }
+        };
+        if let Some((number, id, until, what)) = slow {
+            let until = until + SLOW;
             let row = Pending {
                 number,
-                origin: None,
-                state: State::Reading {
-                    name: CLIPBOARD.into(),
-                    until: until + SLOW,
-                },
+                origin: Origin::Elsewhere,
+                state: State::Reading { what, until },
             };
-            let mut result = Ok(());
-            if let Some(dialog) = self.dialog(id) {
-                result = room(&dialog.attached, slice::from_ref(&row), CLIPBOARD);
-                if result.is_ok() {
-                    dialog.attached.push(row);
-                }
-            }
+            let result = self.add_rows(id, usize::MAX, vec![row], "");
             // After its row is there, as `Enter` has to wait for that.
             self.release();
             self.say_if_refused(result);
         }
-        for document in &mut self.documents {
-            let Some(dialog) = &mut document.dialog else {
+        let dialogs = self.documents.iter().filter_map(|d| d.dialog.as_ref());
+        let rows = dialogs.flat_map(|dialog| &dialog.attached);
+        let over = rows.filter(|row| row.until().is_some_and(|until| until <= now));
+        let over: Vec<_> = over.map(|row| row.number).collect();
+        let mut files = Vec::new();
+        for number in over {
+            let Some((id, place, row)) = self.remove_row(number) else {
                 continue;
             };
-            let before = dialog.attached.len();
-            let is_over = |pending: &Pending| pending.until().is_some_and(|until| until <= now);
-            dialog.attached.retain(|pending| !is_over(pending));
-            if dialog.attached.len() < before {
-                self.notice = NO_ANSWER.into();
+            let State::Reading { what, .. } = row.state else {
+                continue;
+            };
+            match what {
+                Reading::Clipboard => self.notice = NO_ANSWER.into(),
+                // It counts as text then. A later answer must not find its row.
+                Reading::Paths(text) => {
+                    self.last_id += 1;
+                    let result = self.attach_text(id, self.last_id, place, &[text]);
+                    self.say_if_refused(result);
+                }
+                Reading::File { name, .. } => files.push(printable(&name)),
             }
         }
+        // Those after a slow one have not begun, and go with it.
+        let what = match &files[..] {
+            [] => return,
+            [name] => name.clone(),
+            _ => count(files.len(), "file", "files"),
+        };
+        self.notice = format!("not attached: {what} cannot be read in time");
+    }
+
+    // ---- files ----
+
+    /// Asks for the path of a file.
+    pub(in crate::app) fn ask_for_file(&mut self) {
+        if self.need_dialog().is_some() {
+            let id = self.document().id;
+            let field = PathField::new("Attach", &shown_folder(&self.workspace_folder()));
+            self.prompt = Some(Prompt::Attach(id, field));
+        }
+    }
+
+    /// Attaches the file with this path, which may start at the workspace folder.
+    pub(in crate::app) fn attach_typed(&mut self, id: Id, typed: &str) {
+        if typed.is_empty() {
+            return;
+        }
+        let path = self.workspace_folder().join(expand(typed));
+        self.focus = Focus::Editor;
+        let result = self.attach_files(id, usize::MAX, vec![path], Way::Chosen);
+        self.say_if_refused(result);
+    }
+
+    /// Gives each file a row, and reads them one after the other.
+    fn attach_files(
+        &mut self,
+        id: Id,
+        place: usize,
+        files: Vec<PathBuf>,
+        way: Way,
+    ) -> Result<(), String> {
+        if self.dialog(id).is_none() {
+            return Ok(());
+        }
+        self.last_id += 1;
+        let batch = self.last_id;
+        let files: Vec<_> = (batch + 1..).zip(files).collect();
+        self.last_id += files.len() as u64;
+        let until = Instant::now() + FILE;
+        let row = |(number, path): &(u64, PathBuf)| Pending {
+            number: *number,
+            origin: Origin::File {
+                path: path.clone(),
+                way,
+                place: String::new(),
+            },
+            state: State::Reading {
+                what: Reading::File {
+                    batch,
+                    name: path
+                        .file_name()
+                        .unwrap_or(path.as_os_str())
+                        .to_string_lossy()
+                        .into_owned(),
+                },
+                until,
+            },
+        };
+        self.add_rows(id, place, files.iter().map(row).collect(), "")?;
+        self.in_background(id, move |send| {
+            for (number, path) in files {
+                send(Update::Reads(batch));
+                let read = attach::read(&path, way);
+                send(Update::Read(number, Box::new(read)));
+            }
+        });
+        Ok(())
+    }
+
+    /// A file has been read, or cannot be.
+    pub(in crate::app) fn file_read(&mut self, number: u64, found: Result<Found, String>) {
+        // The row was removed, or it took too long.
+        let Some((id, at, row)) = self.remove_row(number) else {
+            return;
+        };
+        let name = printable(row.name());
+        let result = match (found, row.origin) {
+            (Ok(found), Origin::File { path, way, .. }) => {
+                let place = self.place_shown(&path, &found.real);
+                let origin = Origin::File { path, way, place };
+                let new = Pending::ready(number, origin, found.attachment);
+                self.add_rows(id, at, vec![new], &name)
+            }
+            (Ok(_), _) => Ok(()),
+            (Err(why), _) => Err(format!("not attached: {name} {why}")),
+        };
+        self.say_if_refused(result);
+    }
+
+    /// Where a file is, if the user may not expect it there. Safe to show.
+    fn place_shown(&self, given: &Path, real: &Path) -> String {
+        let (says, place) = if given != real {
+            ("leads to", shown(real))
+        } else if given.starts_with(self.workspace_folder()) {
+            return String::new();
+        } else {
+            ("in", given.parent().map(shown).unwrap_or_default())
+        };
+        // The end says the most.
+        let hidden = place.chars().count().saturating_sub(PLACE);
+        let end: String = place.chars().skip(hidden).collect();
+        let cut = if hidden > 0 { "…" } else { "" };
+        format!(", {says} {cut}{end}")
     }
 
     // ---- attaching and removing ----
@@ -421,7 +705,7 @@ impl App {
             .into_iter()
             .map(|attachment| {
                 self.last_id += 1;
-                Pending::ready(self.last_id, None, attachment)
+                Pending::ready(self.last_id, Origin::Elsewhere, attachment)
             })
             .collect();
         let waiting = dialog.and_then(|index| self.documents[index].dialog.as_ref());
@@ -487,7 +771,7 @@ impl App {
             return;
         };
         let rows = dialog.attached_rows().into_iter().zip(&dialog.attached);
-        let rows = rows.filter(|(_, pending)| !into_box || pending.origin.is_some());
+        let rows = rows.filter(|(_, pending)| !into_box || pending.for_box().is_some());
         let item = |(row, _): (AttachedRow, _)| Item {
             title: row.name,
             note: row.says,
@@ -513,12 +797,12 @@ impl App {
     }
 
     /// Also ends the wait for it. Returns where it was.
-    pub(in crate::app) fn remove_row(&mut self, number: u64) -> Option<(Id, usize)> {
+    pub(in crate::app) fn remove_row(&mut self, number: u64) -> Option<(Id, usize, Pending)> {
         self.documents.iter_mut().find_map(|document| {
             let dialog = document.dialog.as_mut()?;
             let place = dialog.place(number)?;
-            dialog.attached.remove(place);
-            Some((document.id, place))
+            let pending = dialog.attached.remove(place);
+            Some((document.id, place, pending))
         })
     }
 
@@ -529,8 +813,9 @@ impl App {
             return;
         };
         if let Some(place) = dialog.place(number)
-            && let Some(text) = dialog.attached.remove(place).origin
+            && let Some(text) = dialog.attached[place].for_box()
         {
+            dialog.attached.remove(place);
             document.buffer.paste(&[text], "\n");
             document.follow = true;
             self.focus = Focus::Editor;

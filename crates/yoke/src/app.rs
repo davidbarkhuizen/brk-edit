@@ -139,6 +139,9 @@ enum Wait {
     Paste(Instant),
     /// The same for the message box of this dialog. The answer has this number.
     Take(u64, Id, Instant),
+    /// The terminal has pasted this for the message box of this dialog, and it
+    /// may be paths of files. The answer has this number.
+    Paths(u64, Id, Instant, String),
     /// The terminal has pasted this, and tmux may know better what it was. It
     /// was for the message box of this dialog, if there is one.
     Original(Instant, String, Option<Id>),
@@ -486,6 +489,7 @@ impl App {
             Some(
                 Wait::Paste(until)
                 | Wait::Take(_, _, until)
+                | Wait::Paths(_, _, until, _)
                 | Wait::Menu(until, _)
                 | Wait::Original(until, ..),
             ) => Some(until),
@@ -1951,6 +1955,7 @@ impl App {
             Command::ToggleYolo => self.toggle_yolo(),
             Command::DeleteLeft if self.detach() => {}
             Command::Attach => self.attach(),
+            Command::AttachFile => self.ask_for_file(),
             Command::RemoveAttachment => self.choose_attachment(false),
             Command::PutAttachment => self.choose_attachment(true),
             Command::CopyReply => {
@@ -2229,7 +2234,7 @@ impl App {
     fn insert_from_terminal(&mut self, text: &str, dialog: Option<Id>) {
         let text = with_line_ends(text, false).replace('\r', "\n");
         match dialog {
-            Some(id) => self.take_text(id, &[text]),
+            Some(id) => self.take_from_terminal(id, text),
             None => self.insert_pieces(&[text]),
         }
     }
@@ -2315,9 +2320,10 @@ impl App {
             }
             (KeyCode::Tab, prompt) => {
                 let folders_only = matches!(prompt, Prompt::Move(..));
+                let in_workspace = folders_only || matches!(prompt, Prompt::Attach(..));
                 let typed = prompt.path_mut().map(|path| path.field.text());
                 if let Some(typed) = typed {
-                    let path = if folders_only {
+                    let path = if in_workspace {
                         self.in_workspace(&typed)
                     } else {
                         expand(&typed)
@@ -2446,6 +2452,7 @@ impl App {
                     self.save_export(path, Fingerprint::Absent, text);
                 }
             }
+            Some(Prompt::Attach(id, path)) => self.attach_typed(id, &path.field.text()),
             Some(Prompt::Line(field)) => match parse_line(&field.text()) {
                 Some((line, column)) => {
                     let document = self.document();
@@ -2562,6 +2569,7 @@ fn field(prompt: &mut Prompt) -> Option<&mut Field> {
         Prompt::Open(path)
         | Prompt::SaveAs(_, path)
         | Prompt::ExportTo(_, path)
+        | Prompt::Attach(_, path)
         | Prompt::Move(_, path) => &mut path.field,
         Prompt::Line(field) | Prompt::Name(_, field) => field,
         Prompt::Find(FindBar {

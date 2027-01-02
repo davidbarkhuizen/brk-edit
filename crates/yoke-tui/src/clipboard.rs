@@ -4,6 +4,7 @@ mod x11;
 
 use std::env;
 use std::io::{self, Read, stdout};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -77,6 +78,8 @@ pub enum ClipboardReply {
 /// What there is for a message box.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Taken {
+    /// Such as those copied in a file manager.
+    Files(Vec<PathBuf>),
     Text(String),
     /// The desktop has something else, or nothing.
     Nothing,
@@ -191,7 +194,11 @@ fn serve(requests: &Receiver<Request>, reply: impl Fn(ClipboardReply)) {
                     Taken::Unreachable { remote: true }
                 } else {
                     match desktop.other() {
-                        Ok(other) => taken(other.get_text()),
+                        // First, as file managers offer files as text too.
+                        Ok(other) => match local_files(other.get().file_list()) {
+                            Some(files) => Taken::Files(files),
+                            None => taken(other.get_text()),
+                        },
                         Err(_) => Taken::Unreachable { remote: false },
                     }
                 },
@@ -201,6 +208,14 @@ fn serve(requests: &Receiver<Request>, reply: impl Fn(ClipboardReply)) {
             }
         });
     }
+}
+
+/// The files in a list that are on this machine, if there are any.
+fn local_files(list: Result<Vec<PathBuf>, arboard::Error>) -> Option<Vec<PathBuf>> {
+    let mut files = list.ok()?;
+    // The name of another machine would come first.
+    files.retain(|file| file.is_absolute());
+    (!files.is_empty()).then_some(files)
 }
 
 fn taken(text: Result<String, arboard::Error>) -> Taken {
@@ -348,6 +363,16 @@ mod tests {
         assert_eq!(taken(Err(other)), Taken::Nothing);
         let busy = arboard::Error::ClipboardOccupied;
         assert_eq!(taken(Err(busy)), Taken::Failed);
+    }
+
+    #[test]
+    fn only_files_of_this_machine_count() {
+        let files = |all: &[&str]| all.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let list = files(&["/a b.txt", "other/c.txt"]);
+        assert_eq!(local_files(Ok(list)), Some(files(&["/a b.txt"])));
+        assert_eq!(local_files(Ok(files(&["other/c.txt"]))), None);
+        assert_eq!(local_files(Ok(Vec::new())), None);
+        assert_eq!(local_files(Err(arboard::Error::ContentNotAvailable)), None);
     }
 
     #[test]

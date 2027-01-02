@@ -3,10 +3,10 @@ use std::fmt;
 use std::fs::{self, File, Metadata, OpenOptions, Permissions};
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::{Component, Path, PathBuf};
 
-use rustix::fs::{Access, AtFlags, CWD, XattrFlags};
+use rustix::fs::{Access, AtFlags, CWD, OFlags, XattrFlags};
 use tempfile::NamedTempFile;
 use yoke_core::Rope;
 
@@ -96,10 +96,27 @@ fn modified(meta: &Metadata) -> i128 {
 
 /// Opens a file without waiting, as opening a pipe otherwise could.
 fn open_regular(path: &Path) -> io::Result<File> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::other("not a regular file"));
+    // Opening some devices already does something.
+    must_be_regular(&fs::metadata(path)?)?;
+    open_now(path)
+}
+
+/// The same if something else may be there by now.
+fn open_now(path: &Path) -> io::Result<File> {
+    let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits().cast_signed())
+        .open(path)?;
+    must_be_regular(&file.metadata()?)?;
+    Ok(file)
+}
+
+fn must_be_regular(meta: &Metadata) -> io::Result<()> {
+    match meta.is_file() {
+        true => Ok(()),
+        false => Err(io::Error::other("not a regular file")),
     }
-    File::open(path)
 }
 
 /// The real location of a file, which need not exist yet.
@@ -250,17 +267,17 @@ pub fn glance(path: &Path) -> Result<(u64, bool), LoadError> {
     Ok((size, is_binary(&head)))
 }
 
-/// Reads a file, unless it is too large.
-pub(crate) fn read(path: &Path) -> Result<(Metadata, Vec<u8>), LoadError> {
+/// Reads a file, unless it has more bytes than `largest`.
+pub fn read(path: &Path, largest: u64) -> Result<(Metadata, Vec<u8>), LoadError> {
     let file = open_regular(path)?;
     let meta = file.metadata()?;
-    if meta.len() > LARGEST {
+    if meta.len() > largest {
         return Err(LoadError::TooLarge);
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
     // The file may be growing.
-    file.take(LARGEST + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LARGEST {
+    file.take(largest + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > largest {
         return Err(LoadError::TooLarge);
     }
     Ok((meta, bytes))
@@ -282,7 +299,7 @@ pub fn is_writable(path: &Path) -> bool {
 
 /// Loads a file. One that does not exist gives an empty text.
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {
-    let (meta, bytes) = match read(path) {
+    let (meta, bytes) = match read(path, LARGEST) {
         Err(LoadError::Io(error)) if error.kind() == ErrorKind::NotFound => {
             return Ok(Loaded {
                 text: Rope::new(),

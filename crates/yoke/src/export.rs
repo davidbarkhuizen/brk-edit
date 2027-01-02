@@ -15,7 +15,7 @@ use yoke_tui::{copyable, printable};
 use crate::dialogs::{Content, End, Exchange};
 use crate::notes;
 use crate::tools::{self, Outcome};
-use crate::words::{self, block, first_words, fitting, row, size, ticks, told, total};
+use crate::words::{self, block, first_words, fitting, kind, row, ticks, told, total};
 
 /// The most characters of the first question in the title and in the name.
 const TITLE: usize = 50;
@@ -44,7 +44,7 @@ enum Piece {
     /// What yoke told the model, for the detail.
     Note(String),
     Question(String),
-    /// Its name and size, and its text for the detail.
+    /// Its name, its type and size, and its text for the detail.
     Attached(String, String, Option<String>),
     /// For the detail.
     Thinking(String),
@@ -137,8 +137,8 @@ impl Export {
                 Piece::Speaker(None) => ("## You".into(), false),
                 Piece::Speaker(Some(model)) => (format!("## {}", escaped(model)), false),
                 Piece::Question(question) => (quoted(question), false),
-                Piece::Attached(name, size, text) => {
-                    let mut part = format!("*Attached: {} ({size})*", code(name));
+                Piece::Attached(name, kind, text) => {
+                    let mut part = format!("*Attached: {} ({kind})*", code(name));
                     if let Some(text) = text {
                         part += &format!("\n\n{}", block("text", text));
                     }
@@ -197,7 +197,7 @@ fn add(pieces: &mut Vec<Piece>, exchange: &Exchange, detail: bool) {
         };
         pieces.push(Piece::Attached(
             printable(&attachment.name),
-            size(attachment.bytes),
+            kind(attachment),
             text,
         ));
     }

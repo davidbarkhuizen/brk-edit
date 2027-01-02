@@ -358,7 +358,8 @@ fn draw_attached(
     for (row, y) in shown.iter().zip(y..area.bottom()) {
         let name = shortened(&row.name, names);
         let gap = " ".repeat(names - name.width() + 2);
-        let says = shortened(&row.says, room.saturating_sub(names));
+        let says = format!("{}{}", row.says, row.why);
+        let says = shortened(&says, room.saturating_sub(names));
         let line = line_at(area, y);
         fill(screen, line, "", theme.text);
         let text = Rect {
@@ -852,6 +853,7 @@ fn draw_prompt(
         Prompt::Open(path)
         | Prompt::SaveAs(_, path)
         | Prompt::ExportTo(_, path)
+        | Prompt::Attach(_, path)
         | Prompt::Move(_, path) => {
             let area = above(path.names.len(), LIST);
             draw_rows(screen, area, &path.names, "", theme.bar);

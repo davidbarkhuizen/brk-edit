@@ -69,8 +69,8 @@ fn part(piece: &Piece) -> String {
         Piece::Question(question) => {
             format!("<p class=\"question\">{}</p>\n", escaped(question))
         }
-        Piece::Attached(name, size, inside) => {
-            let row = format!("attached: {} ({size})", escaped(name));
+        Piece::Attached(name, kind, inside) => {
+            let row = format!("attached: {} ({kind})", escaped(name));
             match inside {
                 Some(inside) => folded(&row, &text(inside)),
                 None => format!("<p class=\"note\">{row}</p>\n"),

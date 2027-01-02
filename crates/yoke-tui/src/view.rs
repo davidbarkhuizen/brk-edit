@@ -627,7 +627,9 @@ pub(crate) fn shown_at(grapheme: &str, column: usize, tab: usize) -> String {
 
 /// How one character appears. Never contains a control character.
 pub(crate) fn shown(grapheme: &str) -> String {
-    if grapheme.width() > 0 && !grapheme.contains(char::is_control) {
+    // The last two are line ends, but no control characters.
+    let is_control = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if grapheme.width() > 0 && !grapheme.contains(is_control) {
         return grapheme.to_owned();
     }
     grapheme

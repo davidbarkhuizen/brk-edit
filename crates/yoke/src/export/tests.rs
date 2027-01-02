@@ -142,7 +142,7 @@ fn the_summary_is_the_conversation() {
 
 > Why does  \n> this lock?
 
-*Attached: `src/app.rs, lines 1-2` (1 KB)*
+*Attached: `src/app.rs, lines 1-2` (text, 1 KB)*
 
 ## small
 
@@ -195,7 +195,7 @@ You are small.
 
 > Why does  \n> this lock?
 
-*Attached: `src/app.rs, lines 1-2` (1 KB)*
+*Attached: `src/app.rs, lines 1-2` (text, 1 KB)*
 
 ````text
 a
@@ -433,7 +433,7 @@ fn the_html_has_the_same_parts_in_the_same_order() {
         <p class=\"note\">31 December 2026</p>\
         <section class=\"you\"><h2 class=\"speaker\">You</h2>\
         <p class=\"question\">Why does\nthis lock?</p>\
-        <p class=\"note\">attached: src/app.rs, lines 1-2 (1 KB)</p></section>\
+        <p class=\"note\">attached: src/app.rs, lines 1-2 (text, 1 KB)</p></section>\
         <section class=\"model\"><h2 class=\"speaker\">small</h2>\
         <div class=\"reply\"><p>I&#39;ll look.</p></div>\
         <p class=\"tool\"><code>read_file a.rs (1 KB)</code></p>\
@@ -465,7 +465,7 @@ fn the_html_has_the_same_parts_in_the_same_order() {
     for part in [
         "With file contents, thinking and the system prompt",
         "<details><summary>system prompt: 14 characters</summary><pre>You are small.</pre></details>",
-        "<summary>attached: src/app.rs, lines 1-2 (1 KB)</summary><pre>a\n```\nb</pre>",
+        "<summary>attached: src/app.rs, lines 1-2 (text, 1 KB)</summary><pre>a\n```\nb</pre>",
         "<summary>thinking: 6 characters</summary><pre>where?</pre>",
         "<p>I&#39;ll look.</p>",
         "<summary><code>read_file a.rs (1 KB)</code></summary>\

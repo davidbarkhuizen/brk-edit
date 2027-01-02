@@ -130,12 +130,21 @@ fn unusual_files_are_recognised() {
     )
     .unwrap();
     assert!(load(&place.path("pipe")).is_err());
+    // Also if the pipe takes the place of a file at the last moment.
+    assert!(open_now(&place.path("pipe")).is_err());
+    assert!(open_now(Path::new("/dev/zero")).is_err());
     let large = File::create(place.path("large")).unwrap();
     large.set_len(LARGEST + 1).unwrap();
     assert!(matches!(
         load(&place.path("large")),
         Err(LoadError::TooLarge)
     ));
+    let small = place.file("small", "1234");
+    assert_eq!(read(&small, 4).unwrap().1, b"1234");
+    assert!(matches!(read(&small, 3), Err(LoadError::TooLarge)));
+    // This one has more in it than its size says, like one that grows.
+    let grows = Path::new("/proc/self/status");
+    assert!(matches!(read(grows, 3), Err(LoadError::TooLarge)));
 }
 
 #[test]

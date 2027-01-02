@@ -112,6 +112,11 @@ impl App {
             ("Paste", Command::Paste, can_paste && may_edit),
             ("Select All", Command::SelectAll, !empty),
             (
+                Command::AttachFile.title(),
+                Command::AttachFile,
+                dialog.is_some(),
+            ),
+            (
                 Command::RemoveAttachment.title(),
                 Command::RemoveAttachment,
                 dialog.is_some_and(Dialog::has_attached),
@@ -119,7 +124,7 @@ impl App {
             (
                 Command::PutAttachment.title(),
                 Command::PutAttachment,
-                dialog.is_some_and(Dialog::has_pasted),
+                dialog.is_some_and(Dialog::has_for_box),
             ),
         ];
         self.show_commands(at, &items);

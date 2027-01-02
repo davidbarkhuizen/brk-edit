@@ -94,18 +94,25 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-7 | `a_dialog_is_kept_and_goes_on_where_it_was`, `dialogs_come_back_whole_and_go_on`, `quitting_waits_until_the_reply_is_kept`, `a_dialog_that_cannot_be_kept_says_so` | Tab 8 |
 | LLM-8 | `dialogs_are_cleared_after_asking`, `clearing_leaves_open_dialogs_and_other_files` | |
 | LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question` | Tab 6 |
-| ATT-1 | `long_text_becomes_an_attachment`, `long_is_more_than_the_box_can_show`, `only_the_box_of_a_dialog_attaches`, `a_paste_that_tmux_knows_better_can_be_long`, `what_yoke_copied_keeps_its_pieces` | Tab 22 |
-| ATT-2 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_low_window_has_one_line_for_what_is_attached`, `names_are_cut_first_and_safe_to_show`, `a_row_says_how_much_of_the_context_it_takes` | Tab 22 |
+| ATT-1 | `files_dragged_into_the_terminal_are_attached`, `copied_files_are_attached_also_if_they_come_late`, `a_file_is_attached_by_its_path`, `a_paste_that_tmux_knows_better_can_be_files`, `paths_are_split_as_a_shell_does`, `long_text_becomes_an_attachment`, `long_is_more_than_the_box_can_show`, `only_the_box_of_a_dialog_attaches`, `a_paste_that_tmux_knows_better_can_be_long`, `what_yoke_copied_keeps_its_pieces` | Tab 22, 24, 25, 26 |
+| ATT-2 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_low_window_has_one_line_for_what_is_attached`, `names_are_cut_first_and_safe_to_show`, `a_row_says_how_much_of_the_context_it_takes`, `a_row_says_where_a_link_leads` | Tab 22 |
 | ATT-3 | By design: only sending a message uses what is attached | |
+| ATT-4 | `files_dragged_into_the_terminal_are_attached`, `the_content_says_what_a_file_is`, `the_model_hears_what_it_does_not_get` | |
 | ATT-5 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_late_answer_without_its_row_is_dropped` | Tab 22 |
-| ATT-6 | `what_was_pasted_can_go_into_the_box_after_all`, `a_refused_question_brings_its_attachments_back` | Tab 22 |
+| ATT-6 | `what_was_pasted_can_go_into_the_box_after_all`, `a_refused_question_brings_its_attachments_back`, `a_dragged_file_can_be_a_path_in_the_box` | Tab 22 |
 | ATT-7 | `the_menu_of_the_box_always_has_paste`, `names_and_default_keys_are_unique` | |
+| ATT-9 | `the_content_says_what_a_file_is` | |
+| ATT-10 | `what_cannot_be_attached_says_why`, `unusual_files_are_recognised`, `files_that_are_read_in_order_each_have_their_time` | |
 | ATT-12 | `every_kind_of_attachment_comes_back`, `an_image_that_is_missing_was_not_kept`, `the_model_hears_what_it_does_not_get` | |
 | ATT-13 | `dialogs_of_other_versions_are_not_listed_but_cleared`, `clearing_leaves_open_dialogs_and_other_files` | |
+| ATT-14 | By design: paths are looked up where yoke runs | Tab 26 |
 | ATT-15 | `nothing_older_is_pasted`, `a_desktop_without_text_is_not_one_that_fails`, `a_clipboard_in_time_pastes_at_the_cursor`, `a_slow_clipboard_gets_a_row`, `a_silent_clipboard_is_given_up`, `late_text_finds_its_own_dialog`, `two_slow_pastes_both_arrive`, `a_late_answer_without_its_row_is_dropped`, `a_question_that_comes_up_does_not_get_the_text`, `text_for_a_tab_that_is_not_in_front_gets_a_row` | Tab 23 |
 | ATT-16 | `the_messages_show_the_text_that_was_sent` | Tab 22 |
 | Closing with attachments | `what_was_pasted_is_not_closed_without_asking` | |
-| Limits of attachments | `the_limits_are_for_all_of_a_message`, `every_way_in_has_the_same_limits` | |
+| Limits of attachments | `the_limits_are_for_all_of_a_message`, `every_way_in_has_the_same_limits`, `more_files_than_there_is_room_for_are_not_attached`, `a_file_that_cannot_be_attached_says_why` | Tab 26 |
+| The name of a file for the model | `the_model_gets_no_folder`, `a_name_cannot_look_like_other_text` | |
+| Paths in a paste | `a_mere_paste_attaches_nothing_private`, `a_pasted_path_never_leads_to_something_private`, `only_files_that_are_there_are_taken`, `ordinary_text_is_not_looked_up`, `text_that_only_begins_like_a_path_goes_into_the_box` | |
+| Slow disks | `a_slow_look_at_paths_gets_a_row`, `paths_that_are_never_found_are_text`, `a_look_at_paths_ends_with_its_row_or_dialog`, `files_that_are_read_in_order_each_have_their_time` | |
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
 | LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
@@ -389,6 +396,9 @@ The tab, for both servers:
 21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. Then the text is in the other file, and the old file is in the trash of the desktop.
 22. Paste 30 lines into the box, with `Ctrl+V` and with the terminal's own paste command. Each is a row. Remove one with its `×`, put the other into the box with the menu of the right button, and undo that. Paste again, send it, and open its row in the messages.
 23. Copy a picture, and press `Ctrl+V` in the box: yoke says `nothing to paste here`, also if text was copied in yoke before. Over SSH, `Ctrl+V` pastes what was copied in yoke.
+24. Make two text files with blanks in their names, such as `my first file.txt`, in a folder outside the workspace. Drag one from the file manager into the terminal, on the message box: it has a row with its name and folder, and nothing is in the box. Drag both at once: two rows. Drag a picture: its row says that only name, type and size are sent. Do all of it again in tmux, and in each terminal in use.
+25. Select the same two files in the file manager, press `Ctrl+C` there, and `Ctrl+V` in the message box: two rows. Do it again in tmux. Copy the path of a file as text, and press `Ctrl+V`: it stays text.
+26. Copy 200 KB of text and use the terminal's own paste command in the message box: one row, with the right number of lines. Put it into the box and look at its end. Paste 1 MB: `not attached: the pasted text is over 256 KB`, nothing is in the box, and nothing was sent. Do both again in tmux, and over SSH. Over SSH, drag a file that is only on the desktop: its path is text in the box.
 
 ### Results on 29 December 2026
 
