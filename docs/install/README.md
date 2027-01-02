@@ -16,29 +16,29 @@ Afterwards: [check it](#check-it), and then [an icon among your apps](desktop-ic
 `ldd --version` shows which glibc you have.
 
 ```
-curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.16.0/yoke-0.16.0-x86_64-linux.tar.gz
-tar xzf yoke-0.16.0-x86_64-linux.tar.gz
+curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.17.0/yoke-0.17.0-x86_64-linux.tar.gz
+tar xzf yoke-0.17.0-x86_64-linux.tar.gz
 ```
 
 The other file of the release says whether the download is whole. This has to answer `OK`:
 
 ```
-curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.16.0/yoke-0.16.0-x86_64-linux.tar.gz.sha256
-sha256sum -c yoke-0.16.0-x86_64-linux.tar.gz.sha256
+curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.17.0/yoke-0.17.0-x86_64-linux.tar.gz.sha256
+sha256sum -c yoke-0.17.0-x86_64-linux.tar.gz.sha256
 ```
 
 Then put the program where your shell finds it:
 
 ```
 mkdir -p ~/.local/bin
-install yoke-0.16.0-x86_64-linux/yoke ~/.local/bin/
+install yoke-0.17.0-x86_64-linux/yoke ~/.local/bin/
 ```
 
 **To update,** do the same with the newest version from [the releases](https://github.com/davidbarkhuizen/yoke/releases). `install` also replaces a yoke that is open.
 
 ## Build from GitHub
 
-This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.16.0`.
+This needs [Rust](https://rustup.rs) 1.96 or newer, git and a C compiler (`build-essential` on Debian and Ubuntu). It builds the newest code. Run it again to update. For the release, add `--tag v0.17.0`.
 
 ```
 cargo install --locked --git https://github.com/davidbarkhuizen/yoke yoke-interface
