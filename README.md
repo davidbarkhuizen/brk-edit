@@ -7,10 +7,10 @@ A lightweight, fast, LLM-integrated work environment for the Linux terminal, wri
 For x86-64 Linux with glibc 2.39 or newer, as in Ubuntu 24.04:
 
 ```
-curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.14.0/yoke-0.14.0-x86_64-linux.tar.gz
-tar xzf yoke-0.14.0-x86_64-linux.tar.gz
+curl -LO https://github.com/davidbarkhuizen/yoke/releases/download/v0.15.0/yoke-0.15.0-x86_64-linux.tar.gz
+tar xzf yoke-0.15.0-x86_64-linux.tar.gz
 mkdir -p ~/.local/bin
-cp yoke-0.14.0-x86_64-linux/yoke ~/.local/bin/
+cp yoke-0.15.0-x86_64-linux/yoke ~/.local/bin/
 ```
 
 Then run `yoke --version`. If it is not found, add `~/.local/bin` to your `PATH`. [Installing yoke](docs/install/README.md) has the other ways, how to update, and how to remove it.
