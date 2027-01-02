@@ -22,7 +22,13 @@
 
 The row at the top names the server and the model. It says `remote` if messages leave your network, and `remote?` if that is not known. Only what you write or attach in dialogs is sent, unless you turn on tools.
 
-**Attach Selection or File to LLM Dialog**, in the palette, takes what is selected in a file, or all of it, as it is in the tab. Use it in the file, or in the dialog for the file that you were in last. What is attached is listed above the box and goes with the next message; `Backspace` at the start of the box removes the last one.
+**Attach Selection or File to LLM Dialog**, in the palette, takes what is selected in a file, or all of it, as it is in the tab. Use it in the file, or in the dialog for the file that you were in last.
+
+**Long text that you paste into the box is attached too,** if it has more than 20 lines or 2,000 characters. To have it in the box, run **Put Attachment in Message Box**, from the palette or the menu of the right button.
+
+What is attached has a row above the box and goes with the next message. The row says what the model will get, and about how much of the context that needs. To remove an attachment, click on its `×`, press `Backspace` at the start of the box for the last one, or run **Remove Attachment…**. A message can have 10 attachments with 256 KB of text together. After sending, click on the row of an attachment in the messages to see its text.
+
+If the desktop's clipboard takes longer than a second, its row says `reading …`, and you can go on writing. What comes then is attached, also if it is short.
 
 What the model thinks is in a colour of its own, below a row such as `▸ thinking: 1204 characters`. It passes by while it grows, and then folds into that row. Click on the row to show or hide it, or press `F9`, choose it with `Tab` and press `Enter`. This works while the model is still thinking too. What you open stays open until you close it.
 

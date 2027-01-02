@@ -54,6 +54,8 @@ pub struct Clipboard {
 enum Request {
     Copy(String),
     Paste,
+    /// The same for a message box. The reply has this number.
+    Take(u64),
     /// Text that tmux may have pasted.
     Original(String),
 }
@@ -65,9 +67,25 @@ pub enum ClipboardReply {
     SendToTerminal(String),
     /// What the desktop has, if it could be read.
     Desktop(Option<String>),
+    /// The same for a message box, and for the question with this number.
+    Taken(u64, Taken),
     /// What tmux has pasted, before it changed the line ends. None if the paste
     /// was not one of its buffers.
     Original(Option<String>),
+}
+
+/// What there is for a message box.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Taken {
+    Text(String),
+    /// The desktop has something else, or nothing.
+    Nothing,
+    /// There is no desktop to ask. `remote` is so over SSH.
+    Unreachable {
+        remote: bool,
+    },
+    /// There is one, but it gave no proper answer.
+    Failed,
 }
 
 impl Clipboard {
@@ -113,6 +131,12 @@ impl Clipboard {
     /// Asks for a `Desktop` reply. Returns false if none will come.
     pub fn ask(&self) -> bool {
         self.requests.send(Request::Paste).is_ok()
+    }
+
+    /// Asks for a `Taken` reply with this number. Returns false if none will
+    /// come.
+    pub fn take(&self, number: u64) -> bool {
+        self.requests.send(Request::Take(number)).is_ok()
     }
 
     /// Asks for an `Original` reply about text that the terminal has pasted.
@@ -161,10 +185,30 @@ fn serve(requests: &Receiver<Request>, reply: impl Fn(ClipboardReply)) {
             Request::Paste => {
                 ClipboardReply::Desktop(desktop.other().and_then(|d| d.get_text()).ok())
             }
+            Request::Take(number) => ClipboardReply::Taken(
+                number,
+                if is_remote() {
+                    Taken::Unreachable { remote: true }
+                } else {
+                    match desktop.other() {
+                        Ok(other) => taken(other.get_text()),
+                        Err(_) => Taken::Unreachable { remote: false },
+                    }
+                },
+            ),
             Request::Original(pasted) => {
                 ClipboardReply::Original(original(&|| Command::new("tmux"), &pasted, TMUX_WAIT))
             }
         });
+    }
+}
+
+fn taken(text: Result<String, arboard::Error>) -> Taken {
+    match text {
+        Ok(text) if text.is_empty() => Taken::Nothing,
+        Ok(text) => Taken::Text(text),
+        Err(arboard::Error::ContentNotAvailable) => Taken::Nothing,
+        Err(_) => Taken::Failed,
     }
 }
 
@@ -293,6 +337,17 @@ mod tests {
             command
         };
         original(&tmux, pasted, LONG)
+    }
+
+    #[test]
+    fn a_desktop_without_text_is_not_one_that_fails() {
+        assert_eq!(taken(Ok("a".into())), Taken::Text("a".into()));
+        assert_eq!(taken(Ok(String::new())), Taken::Nothing);
+        // Such as a picture.
+        let other = arboard::Error::ContentNotAvailable;
+        assert_eq!(taken(Err(other)), Taken::Nothing);
+        let busy = arboard::Error::ClipboardOccupied;
+        assert_eq!(taken(Err(busy)), Taken::Failed);
     }
 
     #[test]

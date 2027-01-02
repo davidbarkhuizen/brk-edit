@@ -85,7 +85,7 @@ impl Attachment {
     }
 
     /// As the model gets it.
-    fn sent(&self) -> String {
+    pub fn sent(&self) -> String {
         let Self { name, what, .. } = self;
         match (&self.content, self.note.as_deref()) {
             (Content::Text(text), _) => format!("{name}:\n{}", block("", text)),

@@ -47,7 +47,7 @@ use crate::prompt::{Action, FindBar, Item, List, PathField, Prompt, parse_line};
 use crate::tools::{Limit, servers};
 use crate::words::count;
 use crate::{llm, themes, tries};
-pub use dialog::Dialog;
+pub use dialog::{AttachedRow, Dialog, ROWS};
 pub use edges::{Edges, Side, tree_moves};
 use find::{Edits, Find, Key as FindKey};
 pub use preview::{Page, Preview};
@@ -137,8 +137,11 @@ enum Enlarge {
 /// Something that must arrive before more input is used.
 enum Wait {
     Paste(Instant),
-    /// The terminal has pasted this, and tmux may know better what it was.
-    Original(Instant, String),
+    /// The same for the message box of this dialog. The answer has this number.
+    Take(u64, Id, Instant),
+    /// The terminal has pasted this, and tmux may know better what it was. It
+    /// was for the message box of this dialog, if there is one.
+    Original(Instant, String, Option<Id>),
     /// A right-click there waits to know whether there is something to paste.
     Menu(Instant, (u16, u16)),
     Open(u64),
@@ -480,14 +483,21 @@ impl App {
 
     fn deadline(&self) -> Option<Instant> {
         let paste = match self.wait {
-            Some(Wait::Paste(until) | Wait::Menu(until, _) | Wait::Original(until, _)) => {
-                Some(until)
-            }
+            Some(
+                Wait::Paste(until)
+                | Wait::Take(_, _, until)
+                | Wait::Menu(until, _)
+                | Wait::Original(until, ..),
+            ) => Some(until),
             _ => None,
         };
         let documents = self.documents.iter();
         let documents = documents
-            .flat_map(|d| [d.keep_due(), d.check_due])
+            .flat_map(|d| {
+                // Also if another tab is in front.
+                let reading = d.dialog.as_ref().and_then(|d| d.reading_until());
+                [d.keep_due(), d.check_due, reading]
+            })
             .flatten();
         let tree = self.tree.as_ref().and_then(Tree::due);
         let scroll = self.tree.as_ref().and_then(Tree::scroll_due);
@@ -510,9 +520,10 @@ impl App {
         {
             self.paste(None);
         }
-        if matches!(self.wait, Some(Wait::Original(until, _)) if until <= now) {
+        if matches!(self.wait, Some(Wait::Original(until, ..)) if until <= now) {
             self.paste_original(None);
         }
+        self.end_slow_reading(now);
         if let Some(Wait::Menu(until, at)) = self.wait
             && until <= now
         {
@@ -738,6 +749,7 @@ impl App {
                         _ => {}
                     }
                 }
+                ClipboardReply::Taken(number, taken) => self.taken(number, taken),
                 ClipboardReply::Original(text) => {
                     self.clipboard_asked -= 1;
                     let last = self.clipboard_asked == 0;
@@ -1602,6 +1614,7 @@ impl App {
         if self.mouse_on_edge(mouse)
             || self.mouse_on_scroll_bar(mouse)
             || self.click_on_more(mouse)
+            || self.click_on_cross(mouse)
             || self.mouse_in_messages(mouse)
         {
             return;
@@ -1936,6 +1949,8 @@ impl App {
             Command::ToggleYolo => self.toggle_yolo(),
             Command::DeleteLeft if self.detach() => {}
             Command::Attach => self.attach(),
+            Command::RemoveAttachment => self.choose_attachment(false),
+            Command::PutAttachment => self.choose_attachment(true),
             Command::CopyReply => {
                 if let Some(reply) = self.last_reply() {
                     self.copy(vec![copyable(&reply)]);
@@ -2163,7 +2178,9 @@ impl App {
     }
 
     fn start_paste(&mut self) {
-        if self.ask_clipboard() {
+        if let Some(dialog) = self.message_box() {
+            self.start_take(dialog);
+        } else if self.ask_clipboard() {
             self.wait = Some(Wait::Paste(Instant::now() + PASTE_WAIT));
         } else {
             self.paste(None);
@@ -2184,30 +2201,35 @@ impl App {
 
     /// Text that the terminal has pasted. A prompt takes only its first line.
     fn pasted(&mut self, text: String) {
+        let dialog = self.message_box();
         let in_text = self.prompt.is_none() && {
             self.leave_messages();
             self.focus == Focus::Editor && !self.document().lossy
         };
         if in_text && self.clipboard.ask_for_original(&text) {
             self.clipboard_asked += 1;
-            self.wait = Some(Wait::Original(Instant::now() + PASTE_WAIT, text));
+            self.wait = Some(Wait::Original(Instant::now() + PASTE_WAIT, text, dialog));
         } else {
-            self.insert_from_terminal(&text);
+            self.insert_from_terminal(&text, dialog);
         }
     }
 
     /// Pastes what tmux says it was, or else what has arrived.
     fn paste_original(&mut self, original: Option<String>) {
-        if let Some(Wait::Original(_, arrived)) = self.wait.take() {
-            self.insert_from_terminal(&original.unwrap_or(arrived));
+        if let Some(Wait::Original(_, arrived, dialog)) = self.wait.take() {
+            self.insert_from_terminal(&original.unwrap_or(arrived), dialog);
         }
         self.release();
     }
 
-    /// Terminals can paste a line end as a CR.
-    fn insert_from_terminal(&mut self, text: &str) {
+    /// Terminals can paste a line end as a CR. `dialog` is given if it was for
+    /// its message box.
+    fn insert_from_terminal(&mut self, text: &str, dialog: Option<Id>) {
         let text = with_line_ends(text, false).replace('\r', "\n");
-        self.insert_pieces(&[text]);
+        match dialog {
+            Some(id) => self.take_text(id, &[text]),
+            None => self.insert_pieces(&[text]),
+        }
     }
 
     /// Pastes, with line endings changed to match the document.
@@ -2490,6 +2512,10 @@ impl App {
                 self.advance();
             }
             Action::OpenDialog(file) => self.open_dialog(file),
+            Action::RemoveAttachment(number) => {
+                self.remove_row(number);
+            }
+            Action::PutAttachment(number) => self.put_in_box(number),
             Action::LlmServer(kind) => self.use_server(kind),
             Action::LlmModel(model) => self.use_model(model),
             Action::LlmThinking(think) => self.use_thinking(think),

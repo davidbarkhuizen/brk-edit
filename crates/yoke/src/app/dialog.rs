@@ -1,6 +1,7 @@
 //! A tab for a dialog with a language model. The document's own text is the
 //! message being written.
 
+mod attached;
 mod edits;
 mod export;
 mod programs;
@@ -13,18 +14,20 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use yoke_core::{Buffer, Motion, Rope, Selection};
+use yoke_core::{Buffer, Motion, Rope};
 use yoke_llm::{Again, Ending, Event, Message, Usage};
 use yoke_llm::{Call, Details, Kind, Model, Server, balance, models};
 use yoke_tui::ratatui::layout::Rect;
 use yoke_tui::{DialogRequest, Part, Sheet, Show, Theme, View, printable, start_dialog};
 
+use self::attached::Pending;
+pub use self::attached::{AttachedRow, ROWS};
 use self::edits::{Files, is_open};
 use self::steps::Running;
 use super::preview::Page;
 use super::{App, Focus, Message as AppMessage, Wait, age, shown};
 use crate::approval::{About, Approval, Verdict};
-use crate::dialogs::{Attachment, Done, End, Entry, Exchange, Job, Step, now};
+use crate::dialogs::{Content, Done, End, Entry, Exchange, Job, Step, now};
 use crate::disk::Id;
 use crate::document::Document;
 use crate::llm::{self, Common, Start, Tools, Want, Wanted};
@@ -45,14 +48,14 @@ const TITLE: usize = 30;
 /// The same in the list of dialogs.
 const LISTED: usize = 50;
 
-/// The most to attach at once, in bytes.
-const LARGEST: u64 = 256_000;
-
 /// Marks a row whose inside is shown.
 const OPEN: char = '▾';
 
 /// The fewest rows of the message box.
 const BOX: u16 = 3;
+
+/// The fewest rows of a dialog in which what is attached has rows of its own.
+const ROOM_FOR_ROWS: u16 = 12;
 
 /// Something for a dialog from another thread.
 pub enum Update {
@@ -118,7 +121,7 @@ pub struct Dialog {
     wrong_key: bool,
     exchanges: Vec<Exchange>,
     /// Goes with the next message.
-    attached: Vec<Attachment>,
+    attached: Vec<Pending>,
     /// Its messages could not be written to a file.
     not_kept: bool,
     running: Option<Running>,
@@ -251,15 +254,21 @@ impl Dialog {
         Some(Instant::now() + to_next)
     }
 
-    /// The header, the messages, the line below them and the message box.
-    pub fn places(area: Rect, needed: usize) -> [Rect; 4] {
+    /// The header, the messages, the line below them, the rows of what is
+    /// attached and the message box. The messages make room for those rows.
+    pub fn places(area: Rect, needed: usize, attached: usize) -> [Rect; 5] {
         let most = (area.height / 3).max(BOX);
         let text = (needed as u16).clamp(BOX, most).min(area.height);
         let above = area.height - text;
         let header = above.min(1);
         let line = (above - header).min(1);
+        let rows = match area.height {
+            0..ROOM_FOR_ROWS => 0,
+            // One more says how many are not shown.
+            _ => attached.min(ROWS + 1) as u16,
+        };
         let mut y = area.y;
-        [header, above - header - line, line, text].map(|height| {
+        [header, above - header - line - rows, line, rows, text].map(|height| {
             let place = Rect { y, height, ..area };
             y += height;
             place
@@ -413,10 +422,12 @@ impl Dialog {
             }
             parts.push(part(Show::Plain, &exchange.question));
             for attachment in &exchange.attached {
-                parts.push(part(
-                    Show::Dim,
-                    &format!("[attached: {}]", label(attachment)),
-                ));
+                let row = format!("attached: {}", label(attachment));
+                let inside = || match &attachment.content {
+                    Content::Text(text) => dim(text),
+                    _ => dim(&attachment.sent()),
+                };
+                fold(&mut parts, Show::Fold, row, false, &inside);
             }
             parts.push(part(Show::Name, &exchange.model));
             for step in &exchange.steps {
@@ -534,15 +545,6 @@ impl Dialog {
 
     pub fn is_empty(&self) -> bool {
         self.exchanges.is_empty()
-    }
-
-    /// What goes with the next message, safe to show, or nothing.
-    pub fn attached(&self) -> String {
-        let labels: Vec<_> = self.attached.iter().map(label).collect();
-        if labels.is_empty() {
-            return String::new();
-        }
-        format!("─ attached: {} ", labels.join("; "))
     }
 
     /// Takes in an event. `pause` is the first one before asking again.
@@ -1100,7 +1102,11 @@ impl App {
             // To change it, or to try again.
             let question = last.question.clone();
             if dialog.attached.is_empty() {
-                dialog.attached = last.attached.clone();
+                let again = last.attached.iter().cloned().map(|attachment| {
+                    self.last_id += 1;
+                    Pending::again(self.last_id, attachment)
+                });
+                dialog.attached = again.collect();
             }
             document.start_again(&question);
         }
@@ -1133,6 +1139,10 @@ impl App {
             } else {
                 self.notice = "still waiting for the server: Esc stops it".into();
             }
+            return;
+        }
+        if let Some(name) = dialog.is_reading() {
+            self.notice = format!("still reading {name}");
             return;
         }
         if goes_on && !dialog.attached.is_empty() {
@@ -1190,10 +1200,11 @@ impl App {
         if dialog.exchanges.is_empty() {
             dialog.title = title(&question);
         }
+        let attached = std::mem::take(&mut dialog.attached).into_iter();
         let exchange = Exchange {
             question,
             asked: Some(now()),
-            attached: std::mem::take(&mut dialog.attached),
+            attached: attached.filter_map(Pending::attachment).collect(),
             kind: start.server.kind(),
             model: start.model.clone(),
             think: start.think.clone(),
@@ -1284,81 +1295,7 @@ impl App {
         });
     }
 
-    // ---- attachments and replies ----
-
-    /// Attaches the selections of a file, or all of it, to a dialog. One of
-    /// the two is in front, and the other was so last.
-    pub(super) fn attach(&mut self) {
-        let in_dialog = self.document().dialog.is_some();
-        let file = if in_dialog {
-            self.last_file.and_then(|id| self.index(id))
-        } else {
-            Some(self.current)
-        };
-        let Some(file) = file else {
-            self.notice = "there is no tab to attach from".into();
-            return;
-        };
-        let attached = self.attachments(file);
-        let size: u64 = attached.iter().map(|a| a.bytes).sum();
-        if size == 0 || size > LARGEST {
-            let why = match size {
-                0 => "empty".into(),
-                _ => format!("over {}", words::size(LARGEST)),
-            };
-            let name = self.documents[file].name();
-            self.notice = format!("not attached: {name} is {why}");
-            return;
-        }
-        if !in_dialog {
-            match self.last_dialog.and_then(|id| self.index(id)) {
-                Some(index) => self.show(index),
-                None => self.new_dialog(),
-            }
-        }
-        self.focus = Focus::Editor;
-        if let Some(dialog) = &mut self.document().dialog {
-            dialog.attached.extend(attached);
-        }
-    }
-
-    fn attachments(&self, index: usize) -> Vec<Attachment> {
-        let document = &self.documents[index];
-        // Where it is outside the workspace is nobody's business.
-        let name = match &document.path {
-            Some(path) => match path.strip_prefix(self.workspace_folder()) {
-                Ok(path) => path.to_string_lossy().into_owned(),
-                Err(_) => document.name(),
-            },
-            None => document.name(),
-        };
-        let rope = document.buffer.rope();
-        let selected = document.buffer.selections().iter().map(|s| s.range());
-        let selected: Vec<_> = selected.filter(|range| !range.is_empty()).collect();
-        if selected.is_empty() {
-            return vec![Attachment::text(name, rope.to_string())];
-        }
-        let part = |range: std::ops::Range<usize>| {
-            let first = rope.char_to_line(range.start) + 1;
-            let last = rope.char_to_line(range.end - 1) + 1;
-            let lines = if first == last {
-                format!("line {first}")
-            } else {
-                format!("lines {first}-{last}")
-            };
-            Attachment::text(format!("{name}, {lines}"), rope.slice(range).to_string())
-        };
-        selected.into_iter().map(part).collect()
-    }
-
-    /// Removes the last attachment, if the cursor is where there is nothing
-    /// else to delete.
-    pub(super) fn detach(&mut self) -> bool {
-        let document = self.document();
-        let at_start = document.buffer.selections() == [Selection::at(0)];
-        let dialog = document.dialog.as_mut().filter(|_| at_start);
-        dialog.is_some_and(|dialog| dialog.attached.pop().is_some())
-    }
+    // ---- replies ----
 
     /// What the model is told before the dialog, or will be told.
     pub(super) fn system_prompt(&mut self) -> Option<String> {
@@ -1606,9 +1543,9 @@ mod tests {
 
     #[test]
     fn a_small_area_keeps_the_message_box() {
-        let heights = |height, needed| {
+        let heights = |height, needed, attached| {
             let area = Rect::new(2, 5, 40, height);
-            let places = Dialog::places(area, needed);
+            let places = Dialog::places(area, needed, attached);
             let mut y = area.y;
             for place in places {
                 assert_eq!(place.y, y);
@@ -1617,11 +1554,17 @@ mod tests {
             assert_eq!(y, area.bottom());
             places.map(|place| place.height)
         };
-        assert_eq!(heights(30, 1), [1, 25, 1, 3]);
-        assert_eq!(heights(30, 5), [1, 23, 1, 5]);
-        assert_eq!(heights(30, 90), [1, 18, 1, 10]);
-        assert_eq!(heights(4, 9), [1, 0, 0, 3]);
-        assert_eq!(heights(2, 9), [0, 0, 0, 2]);
-        assert_eq!(heights(0, 1), [0, 0, 0, 0]);
+        assert_eq!(heights(30, 1, 0), [1, 25, 1, 0, 3]);
+        assert_eq!(heights(30, 5, 0), [1, 23, 1, 0, 5]);
+        assert_eq!(heights(30, 90, 0), [1, 18, 1, 0, 10]);
+        assert_eq!(heights(4, 9, 0), [1, 0, 0, 0, 3]);
+        assert_eq!(heights(2, 9, 0), [0, 0, 0, 0, 2]);
+        assert_eq!(heights(0, 1, 0), [0, 0, 0, 0, 0]);
+        // What is attached never takes rows from the box.
+        assert_eq!(heights(30, 90, 1), [1, 17, 1, 1, 10]);
+        assert_eq!(heights(30, 90, 4), [1, 14, 1, 4, 10]);
+        assert_eq!(heights(30, 90, 10), [1, 13, 1, 5, 10]);
+        assert_eq!(heights(12, 90, 10), [1, 1, 1, 5, 4]);
+        assert_eq!(heights(11, 90, 10), [1, 6, 1, 0, 3]);
     }
 }

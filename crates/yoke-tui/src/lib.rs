@@ -13,7 +13,7 @@ mod view;
 
 pub use bar::Extent;
 pub use check::check;
-pub use clipboard::{Clipboard, ClipboardReply, LineEnds, is_remote, send_to_terminal};
+pub use clipboard::{Clipboard, ClipboardReply, LineEnds, Taken, is_remote, send_to_terminal};
 pub use dialog::{DialogRequest, Part, Show, folded, start_dialog};
 pub use field::Field;
 pub use input::{Event, Input, key_name, start as start_input};
