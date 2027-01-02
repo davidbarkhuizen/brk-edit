@@ -37,7 +37,7 @@ impl Known {
                     calls = rest;
                     known.extend(part(call, text));
                 }
-                Message::User(_) => {}
+                Message::User { .. } => {}
             }
         }
         Self(known)

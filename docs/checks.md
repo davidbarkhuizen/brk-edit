@@ -142,11 +142,11 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-37 | `the_share_of_the_context_is_after_the_server` | |
 | LLM-38 | `a_row_says_how_much_of_the_context_it_takes`, `without_a_count_there_is_no_percentage`, `a_size_that_is_known_late_counts_from_then_on`, `a_loaded_model_has_a_size` | |
 | LLM-39 | `the_percentage_is_never_too_good` | |
-| LLM-40 | `the_whole_dialog_is_sent_as_each_server_wants_it` | |
+| LLM-40 | `the_whole_dialog_is_sent_as_each_server_wants_it`, `without_images_the_same_bytes_are_sent_as_ever` | |
 | LLM-41, LLM-45 | `a_question_with_tools_can_be_stopped_anywhere`, `enter_goes_on_in_the_same_round`, `another_message_takes_the_steps_along_with_a_note`, `stopping_after_sending_leaves_the_question_in_the_file`, `a_question_for_others_is_known_even_if_nothing_came_of_it`, `the_terminal_keeps_the_steps_of_a_stopped_question`, `a_model_in_the_terminal_hears_of_a_question_that_was_stopped`, `tools_are_off_while_the_settings_have_a_mistake` | |
 | LLM-42 | `enter_goes_on_in_the_same_round`, `a_question_that_went_on_has_only_its_last_reply`, `going_on_needs_what_the_steps_are_made_of` | |
 | LLM-43, LLM-44 | `another_message_takes_the_steps_along_with_a_note`, `the_detail_has_all_of_it` | |
-| LLM-46, LLM-48 | `a_server_that_is_away_is_waited_for` | |
+| LLM-46, LLM-48 | `a_server_that_is_away_is_waited_for`, `a_request_that_is_sent_slowly_is_not_given_up`, `a_server_that_stops_reading_is_given_up`, `a_model_that_looks_at_a_picture_for_long_is_waited_for` | |
 | LLM-47 | `each_failure_says_whether_to_try_again`, `a_new_key_counts_in_an_open_dialog` | |
 | LLM-49 | `the_user_sees_the_pause_and_can_end_it`, `without_a_step_the_question_comes_back_from_a_pause` | |
 | LLM-50 | `pauses_grow_and_have_no_end`, `replies_that_break_off_are_not_asked_for_without_end`, `replies_that_keep_breaking_off_hold_the_question` | |

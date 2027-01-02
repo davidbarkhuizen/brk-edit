@@ -1,15 +1,15 @@
 //! Sends a question, and reports the reply as it arrives.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ureq::Agent;
+use ureq::{Agent, SendBody};
 
 use crate::wire::{self, Part};
-use crate::{Again, Call, Ending, Event, Failure, Kind, Phase, Request, Usage};
+use crate::{Again, Call, Ending, Event, Failure, Kind, Message, Phase, Request, Usage};
 
 /// The longest line of a reply. Real ones are far shorter.
 const LONGEST: u64 = 16 << 20;
@@ -32,6 +32,8 @@ const LIMITS: Limits = Limits {
 
 /// What the threads of one request tell the one that reports.
 enum Signal {
+    /// A part of the request was taken for sending.
+    Sent,
     Line(Vec<u8>),
     /// There are no more lines.
     End(Result<(), Failure>),
@@ -78,23 +80,32 @@ pub(crate) fn ask_within(
         signals: signals.clone(),
     };
     thread::spawn(move || {
+        // Before any clock runs, as it takes time if there are large images.
+        let body = wire::body(&request).to_string();
+        let images = has_images(&request);
+        let Request { server, model, .. } = request;
         let mut reply = Reply::default();
         let mut waiting = Some(Phase::Sent);
         let (mut alive, mut heard) = (Instant::now(), Instant::now());
         let mut asking = false;
-        let body = wire::body(&request).to_string();
-        let Request { server, model, .. } = request;
+        let mut sent = false;
         {
             let (agent, server, signals) = (agent.clone(), server.clone(), signals.clone());
             thread::spawn(move || {
+                let sent = || drop(signals.send(Signal::Sent));
                 let lines = |line| signals.send(Signal::Line(line)).is_ok();
-                let end = read(&agent, &server, &body, lines);
+                let end = read(&agent, &server, &body, sent, lines);
                 let _ = signals.send(Signal::End(end));
             });
         }
         let mut going = report(Event::Waiting(Phase::Sent));
         while going {
             let last = match receiver.recv_timeout(limits.quiet) {
+                Ok(Signal::Sent) => {
+                    sent = true;
+                    alive = Instant::now();
+                    None
+                }
                 Ok(Signal::Line(line)) => {
                     (alive, heard) = (Instant::now(), Instant::now());
                     let parts = wire::parts(server.kind(), &line);
@@ -146,9 +157,12 @@ pub(crate) fn ask_within(
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             let begun = waiting.is_none() || !reply.calls.is_empty();
+            // A server that refuses a large request may close the connection
+            // before it has read all of it. Then its reason is not known.
+            let broken = begun || images && sent;
             if let Some(mut last) = last {
                 if let Event::Failed(failure) = &mut last {
-                    failure.begun |= begun;
+                    failure.broken |= broken;
                 }
                 report(last);
                 break;
@@ -164,7 +178,7 @@ pub(crate) fn ask_within(
                     let why =
                         format!("lost the connection to {server}: nothing for {seconds} seconds");
                     let failure = Failure::new(again, why);
-                    report(Event::Failed(Failure { begun, ..failure }));
+                    report(Event::Failed(Failure { broken, ..failure }));
                     going = false;
                 }
             }
@@ -178,11 +192,31 @@ fn early(server: &crate::Server) -> Event {
     Event::Failed(Failure::passing(format!("{server} ended the reply early")))
 }
 
+fn has_images(request: &Request) -> bool {
+    let mut messages = request.messages.iter();
+    messages.any(|m| matches!(m, Message::User { images, .. } if !images.is_empty()))
+}
+
+/// A body that says each time when a part of it is taken. The next part is
+/// only taken when the connection has room for it.
+struct Watched<'a, F> {
+    rest: &'a [u8],
+    taken: F,
+}
+
+impl<F: FnMut()> Read for Watched<'_, F> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        (self.taken)();
+        self.rest.read(buffer)
+    }
+}
+
 /// Sends the question, and passes on each line of the reply.
 fn read(
     agent: &Agent,
     server: &crate::Server,
     body: &str,
+    sent: impl FnMut(),
     mut line: impl FnMut(Vec<u8>) -> bool,
 ) -> Result<(), Failure> {
     let url = server.url(wire::path(server.kind()));
@@ -190,6 +224,13 @@ fn read(
     if let Some(authorization) = server.authorization() {
         request = request.header("Authorization", authorization);
     }
+    // Otherwise it would go in chunks, as a reader has no known size.
+    let request = request.header("Content-Length", body.len());
+    let mut body = Watched {
+        rest: body.as_bytes(),
+        taken: sent,
+    };
+    let body = SendBody::from_reader(&mut body);
     let mut response = request.send(body).map_err(|e| server.explain(&e))?;
     server.check(&mut response)?;
     let mut reader = BufReader::new(response.into_body().into_reader());
