@@ -12,11 +12,11 @@ fn folder(files: &[(&str, &[u8])]) -> (TempDir, PathBuf) {
 }
 
 fn look_at(text: &str) -> Result<Vec<PathBuf>, Stays> {
-    look(&paths(text).expect("no path"), 10)
+    look(&paths(text).expect("no path"), 10, None)
 }
 
 fn refused(path: &Path, way: Way) -> String {
-    read(path, way).err().expect("was read")
+    read(path, way, None).err().expect("was read")
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn a_pasted_path_never_leads_to_something_private() {
         // The same if it has changed since.
         assert_eq!(refused(&path, Way::Pasted), "is hidden or ignored");
         for way in [Way::Chosen, Way::Copied] {
-            assert!(read(&path, way).is_ok(), "{name}");
+            assert!(read(&path, way, None).is_ok(), "{name}");
         }
     }
     let system = Err(Stays::Private("in a folder of the system"));
@@ -158,7 +158,7 @@ fn a_pasted_path_never_leads_to_something_private() {
     for name in ["open/plain", "repo/a.rs", "linked/a.rs"] {
         let path = place.join(name);
         assert!(look_at(&path.display().to_string()).is_ok(), "{name}");
-        assert!(read(&path, Way::Pasted).is_ok(), "{name}");
+        assert!(read(&path, Way::Pasted, None).is_ok(), "{name}");
     }
 }
 
@@ -184,7 +184,7 @@ fn what_cannot_be_attached_says_why() {
     large.set_len(50_000_001).unwrap();
     assert_eq!(why("large"), "is over 50 MB");
     large.set_len(50_000_000).unwrap();
-    let found = read(&place.join("large"), Way::Chosen).unwrap();
+    let found = read(&place.join("large"), Way::Chosen, None).unwrap();
     assert_eq!(found.attachment.bytes, 50_000_000);
 }
 
@@ -239,7 +239,32 @@ fn the_content_says_what_a_file_is() {
 fn the_model_gets_no_folder() {
     let (_folder, place) = folder(&[("sub/real.txt", b"x")]);
     symlink(place.join("sub/real.txt"), place.join("link")).unwrap();
-    let found = read(&place.join("link"), Way::Chosen).unwrap();
+    let found = read(&place.join("link"), Way::Chosen, None).unwrap();
     assert_eq!(found.attachment.sent(), "link:\n```\nx\n```");
     assert_eq!(found.real, place.join("sub/real.txt"));
+}
+
+#[test]
+fn the_key_is_never_attached() {
+    // The folder of the settings need not be hidden.
+    let (_folder, place) = folder(&[("config/deepseek.key", b"made-up"), ("other", b"x")]);
+    let key = place.join("config/deepseek.key");
+    symlink(&key, place.join("link")).unwrap();
+    symlink(place.join("config"), place.join("linked")).unwrap();
+    fs::hard_link(&key, place.join("same")).unwrap();
+    for name in ["config/deepseek.key", "link", "linked/deepseek.key", "same"] {
+        let path = place.join(name);
+        for way in [Way::Chosen, Way::Copied, Way::Pasted] {
+            let why = read(&path, way, Some(&key)).err();
+            assert_eq!(why.as_deref(), Some("is yoke's API key"), "{name}");
+        }
+        let pasted = paths(&path.display().to_string()).unwrap();
+        assert_eq!(look(&pasted, 10, Some(&key)), Err(Stays::Key), "{name}");
+    }
+    // The key itself can be a link, and need not be there.
+    assert!(is_key(&key, Some(&place.join("link"))));
+    for key in [&key, &place.join("none")] {
+        assert!(read(&place.join("other"), Way::Chosen, Some(key)).is_ok());
+    }
+    assert!(!is_key(&place.join("none"), Some(&place.join("none"))));
 }

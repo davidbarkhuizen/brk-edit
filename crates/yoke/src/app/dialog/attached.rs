@@ -14,6 +14,7 @@ use crate::attach::{self, Found, Stays, Way};
 use crate::config::expand;
 use crate::dialogs::{Attachment, Content};
 use crate::disk::Id;
+use crate::llm;
 use crate::prompt::{Action, Item, List, PathField, Prompt};
 use crate::tools;
 use crate::words::{count, label, size};
@@ -424,8 +425,10 @@ impl App {
         self.last_id += 1;
         let number = self.last_id;
         self.wait = Some(Wait::Paths(number, id, Instant::now() + PASTE_WAIT, text));
+        let key = self.key_file();
         self.in_background(id, move |send| {
-            send(Update::Looked(number, attach::look(&paths, MOST)));
+            let files = attach::look(&paths, MOST, key.as_deref());
+            send(Update::Looked(number, files));
         });
     }
 
@@ -460,6 +463,7 @@ impl App {
             }
             Err(Stays::NoFiles) => Ok(()),
             Err(Stays::Private(why)) => Err(format!("not attached: {why}. Use Attach File")),
+            Err(Stays::Key) => Err(format!("not attached: it {}", attach::IS_KEY)),
             Err(Stays::TooMany) => Err(too_many()),
         };
         let pasted = match late {
@@ -597,6 +601,10 @@ impl App {
         self.say_if_refused(result);
     }
 
+    fn key_file(&self) -> Option<PathBuf> {
+        self.files.folder.as_deref().map(llm::key_file)
+    }
+
     /// Gives each file a row, and reads them one after the other.
     fn attach_files(
         &mut self,
@@ -633,10 +641,11 @@ impl App {
             },
         };
         self.add_rows(id, place, files.iter().map(row).collect(), "")?;
+        let key = self.key_file();
         self.in_background(id, move |send| {
             for (number, path) in files {
                 send(Update::Reads(batch));
-                let read = attach::read(&path, way);
+                let read = attach::read(&path, way, key.as_deref());
                 send(Update::Read(number, Box::new(read)));
             }
         });
@@ -697,6 +706,11 @@ impl App {
         };
         let attachments = self.attachments(file);
         let name = self.documents[file].name();
+        let path = self.documents[file].path.as_deref();
+        if path.is_some_and(|path| attach::is_key(path, self.key_file().as_deref())) {
+            self.notice = format!("not attached: {name} {}", attach::IS_KEY);
+            return;
+        }
         if attachments.iter().all(|a| a.bytes == 0) {
             self.notice = format!("not attached: {name} is empty");
             return;

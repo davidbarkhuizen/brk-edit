@@ -114,7 +114,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | Paths in a paste | `a_mere_paste_attaches_nothing_private`, `a_pasted_path_never_leads_to_something_private`, `only_files_that_are_there_are_taken`, `ordinary_text_is_not_looked_up`, `text_that_only_begins_like_a_path_goes_into_the_box` | |
 | Slow disks | `a_slow_look_at_paths_gets_a_row`, `paths_that_are_never_found_are_text`, `a_look_at_paths_ends_with_its_row_or_dialog`, `files_that_are_read_in_order_each_have_their_time` | |
 | LLM-10 | `a_reply_can_be_copied_or_opened` | |
-| LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address` | |
+| LLM-11 | `errors_are_explained_and_never_show_the_key`, `the_key_must_be_private`, `nothing_goes_to_another_address`, `the_key_is_never_attached`, `no_way_in_takes_the_key` | |
 | LLM-12 | `nothing_uses_the_network_before_a_dialog` | |
 | LLM-13 | `the_mouse_selects_in_the_messages`, `the_keyboard_selects_in_the_messages`, `a_link_opens_when_the_button_is_released`, `a_selection_stays_while_a_reply_grows`, `an_empty_dialog_has_nothing_to_copy`, `selected_text_is_whole_again`, `places_are_between_characters`, `only_what_is_selected_is_marked` | Tab 13 |
 | LLM-14 | `tabs_look_like_spaces_and_are_copied_as_tabs`, `a_tab_in_code_is_one_character`, `a_tab_where_a_row_breaks_is_copied_once`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Check 13 |

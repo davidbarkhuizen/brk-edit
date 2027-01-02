@@ -338,6 +338,8 @@ A tab can hold a dialog with a language model, on the user's own [Ollama](https:
 
 **Paths in a paste.** Terminals paste the path of a file that is dragged into them, so yoke cannot tell dragging from pasting. If what the terminal pastes into the message box is only absolute paths of files that are there and can be read, they are attached. Quotes, `\` and `file://` are understood. But a web page can make somebody copy another path than the one they saw. So a path stays text if a name in it begins with `.`, if Git ignores the file, or if it is below `/proc`, `/sys`, `/dev` or `/run`. This counts for the path as it was pasted, and for the real one behind links. yoke then names **Attach File**, which has no such rules. Neither have files that were copied in another program. A path that comes by `Ctrl+V` as text always stays text.
 
+**The API key.** The file with yoke's key is never attached, in no way: not by command, not from a tab, and not by pasting. This also holds through links. A pasted path to it stays text.
+
 **Slow disks.** Files are looked at and read on a thread of their own. If it takes more than a second to find out whether pasted paths are files, there is a row `paths → looking …`, and the editor can be used again. What turns out to be text after that stays a row, and never goes to the cursor. After 15 seconds, it counts as text. Reading may take 10 seconds for each file. Then it is given up, with those that were to be read after it.
 
 **Closing.** A dialog with an attachment that was pasted counts as not sent, also if its box is empty: closing its tab and quitting ask first. Files and selections do not count, as they exist elsewhere. Unlike text in the box, an attachment that was not sent is not kept for recovery after a crash.

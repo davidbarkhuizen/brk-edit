@@ -1227,3 +1227,37 @@ fn a_reason_takes_no_room_from_the_names() {
     let cut = "b.zip            zip, 1 KB → only name, type and size: yoke can on… ×";
     assert_eq!(rows[1], cut);
 }
+
+#[test]
+fn no_way_in_takes_the_key() {
+    let (mut run, _asked) = dialog();
+    run.open_workspace();
+    let key = run.path("config/deepseek.key");
+    fs::write(&key, "made-up").unwrap();
+    let notice = "not attached: deepseek.key is yoke's API key";
+    run.takes_files(vec![key.clone()]);
+    run.has_read();
+    assert_eq!(run.app.notice, notice);
+    run.app.notice.clear();
+    run.app.run_command(Command::AttachFile);
+    run.completes("config/deep", "config/deepseek.key");
+    run.press("enter");
+    run.has_read();
+    assert_eq!(run.app.notice, notice);
+    let path = key.display().to_string();
+    run.pastes(&path);
+    run.has_read();
+    assert_eq!(run.app.notice, "not attached: it is yoke's API key");
+    assert_eq!(run.text(), path);
+    // Nor does a tab, also by another name.
+    fs::hard_link(&key, run.path("b.txt")).unwrap();
+    for (name, tabs) in [("config/deepseek.key", 2), ("b.txt", 3)] {
+        run.app.open(run.path(name), false);
+        run.until("open", |app| app.documents.len() == tabs);
+        run.app.notice.clear();
+        run.app.run_command(Command::Attach);
+        let notice = &run.app.notice;
+        assert!(notice.ends_with(" is yoke's API key"), "{name}: {notice}");
+    }
+    assert!(run.sent(0).is_empty());
+}

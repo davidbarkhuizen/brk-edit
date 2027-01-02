@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
@@ -18,6 +19,9 @@ const LARGEST: u64 = 50_000_000;
 
 /// The longest path on Linux, in bytes.
 const LONGEST: usize = 4_096;
+
+/// Follows the name of a file.
+pub const IS_KEY: &str = "is yoke's API key";
 
 const BOM: &str = "\u{feff}";
 
@@ -49,6 +53,8 @@ pub enum Stays {
     NoFiles,
     /// A pasted path must not lead there. This says what is wrong with it.
     Private(&'static str),
+    /// One is yoke's API key, which is never attached.
+    Key,
     TooMany,
 }
 
@@ -136,8 +142,8 @@ fn decoded(path: &str) -> Option<PathBuf> {
 }
 
 /// The files that pasted text names, if it names nothing else, and all of them
-/// may be attached.
-pub fn look(paths: &Paths, most: usize) -> Result<Vec<PathBuf>, Stays> {
+/// may be attached. `key` is where yoke's API key would be.
+pub fn look(paths: &Paths, most: usize, key: Option<&Path>) -> Result<Vec<PathBuf>, Stays> {
     let is_file = |path: &PathBuf| regular(path).is_ok();
     let files = match &paths.whole {
         Some(whole) if is_file(whole) => vec![whole.clone()],
@@ -149,6 +155,9 @@ pub fn look(paths: &Paths, most: usize) -> Result<Vec<PathBuf>, Stays> {
     }
     for file in &files {
         let real = regular(file).map_err(|_| Stays::NoFiles)?;
+        if is_key(&real, key) {
+            return Err(Stays::Key);
+        }
         if let Some(why) = private(file, &real) {
             return Err(Stays::Private(why));
         }
@@ -156,6 +165,14 @@ pub fn look(paths: &Paths, most: usize) -> Result<Vec<PathBuf>, Stays> {
         glance(&real).map_err(|_| Stays::NoFiles)?;
     }
     Ok(files)
+}
+
+/// Whether this is the file with yoke's API key, by whatever name. Reads
+/// neither of them.
+pub fn is_key(path: &Path, key: Option<&Path>) -> bool {
+    let place = |path: &Path| fs::metadata(path).map(|meta| (meta.dev(), meta.ino())).ok();
+    let key = key.and_then(place);
+    key.is_some() && place(path) == key
 }
 
 // ---- what a pasted path must not lead to ----
@@ -222,8 +239,12 @@ fn cannot(error: &io::Error) -> String {
 }
 
 /// Reads a file to attach it, or says why not, in words that follow its name.
-pub fn read(path: &Path, way: Way) -> Result<Found, String> {
+/// `key` is where yoke's API key would be.
+pub fn read(path: &Path, way: Way, key: Option<&Path>) -> Result<Found, String> {
     let real = regular(path)?;
+    if is_key(&real, key) {
+        return Err(IS_KEY.into());
+    }
     // It may be another file than a moment ago.
     if way == Way::Pasted
         && let Some(why) = private(path, &real)

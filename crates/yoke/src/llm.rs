@@ -229,7 +229,7 @@ impl Settings {
         match kind {
             Kind::Ollama => Server::ollama(&self.address),
             Kind::DeepSeek => {
-                read_key(env::var(KEY_VARIABLE).ok(), &folder.join(KEY_FILE)).map(Server::deepseek)
+                read_key(env::var(KEY_VARIABLE).ok(), &key_file(folder)).map(Server::deepseek)
             }
         }
     }
@@ -579,10 +579,15 @@ impl Drop for EndsContexts {
     }
 }
 
+/// Where the API key is, in the folder of the settings.
+pub fn key_file(folder: &Path) -> PathBuf {
+    folder.join(KEY_FILE)
+}
+
 /// yoke's own files, which no model may see.
 pub fn private(settings: Option<&Path>, state: Option<&Path>) -> Vec<PathBuf> {
     // The key may be a link to somewhere else.
-    let key = settings.map(|folder| folder.join(KEY_FILE));
+    let key = settings.map(key_file);
     let folders = [settings, state].into_iter().flatten();
     let data =
         absolute_var("XDG_DATA_HOME").or_else(|| Some(absolute_var("HOME")?.join(".local/share")));
