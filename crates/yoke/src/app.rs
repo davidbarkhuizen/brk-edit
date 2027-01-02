@@ -235,6 +235,8 @@ pub struct App {
     approval_set: Approval,
     /// How many steps a question may have, in every dialog. None for no limit.
     limit: Limit,
+    /// How much all images of a dialog may have, in bytes of base64.
+    most_images: usize,
     /// What yolo mode took the place of.
     before_yolo: Approval,
     judge: Judge,
@@ -369,6 +371,7 @@ impl App {
             approval: Approval::Settings,
             approval_set: Approval::Settings,
             limit: Limit::default(),
+            most_images: llm::Common::default().images,
             before_yolo: Approval::Settings,
             judge: approval::judge(),
             trash: Arc::new(yoke_workspace::tree::trash),

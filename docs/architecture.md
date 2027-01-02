@@ -54,7 +54,7 @@ In a file and in a workspace, the same `grep-regex` matcher is used, so both acc
 
 Tools that need more than the workspace are not in yoke, but in [servers of their own](spec-tool-servers.md), with HTTP on `127.0.0.1`. The reasons:
 
-- **They read what strangers wrote.** Pages and PDF files are taken apart in another process, and PDF files in a sandbox, and never in the one with your files and keys
+- **They read what strangers wrote.** Pages and PDF files are taken apart in another process, and PDF files in a sandbox, and never in the one with your files and keys. Images are [the exception](#attaching-files)
 - **They need much that an editor does not:** a parser for HTML, Poppler, Tesseract, a search engine. yoke stays one small program
 - **Other programs can use them,** and they can change without a new yoke
 
@@ -63,6 +63,14 @@ yoke keeps what must not be left to a server: it asks the user, reads the files,
 ## Attaching files
 
 `attach.rs` decides what is a path in a paste, whether a mere paste may attach it, and what the model gets of a file. It knows neither the dialog nor the screen, and runs on a thread. `app/dialog/attached.rs` has the rows, and how long each wait may take. What is read carries the number of its row, so an answer without a row is dropped. A PDF or HTML file goes from that thread to a tool server, with `Servers::convert`. Each row holds a flag that is raised when the row is dropped, so removing it or closing the dialog also stops the call. `convert` takes only a tool that reads a file and does nothing else, as nobody is asked. Why no server could be used is for the row, and not for the model. A file is opened without waiting, and the open file is asked whether it is a regular one.
+
+`attach/image.rs` makes images anew, one at a time for all dialogs, as each needs much memory. **yoke decodes them in its own process,** although strangers may have made them. This was decided for these reasons:
+
+- **Little of it is `unsafe` code.** The crates that decode PNG, GIF and WebP forbid it. The one for JPEG, `zune-jpeg`, uses it for the vector instructions of the processor, when it makes pixels of what was read. The part that takes the file apart has none. What all four share, for checksums and for copying pixels, has some too
+- **The limits hold before decoding:** 20 MB for the file, and 40 million pixels by its header
+- **A panic while decoding does not end yoke.** It makes an image that cannot be read
+
+For an image from the clipboard, `arboard` decodes the PNG of the desktop, also in yoke, before yoke can count its pixels. There, only the limit of the crate `image` holds before decoding: 512 MiB of memory.
 
 ## Dependencies
 
@@ -78,7 +86,8 @@ The versions are in `Cargo.toml` and `Cargo.lock`. The minimum Rust version is 1
 | Search | `grep-regex`, `grep-matcher`, `memchr`, `ignore` | Libraries behind ripgrep. `ignore` finds the files that Git would track |
 | File watching | `notify` | |
 | System trash | `trash` | For TREE-4 |
-| Desktop clipboard | `arboard` | Local sessions only, with the `wayland-data-control` feature |
+| Desktop clipboard | `arboard` | Local sessions only, with the `wayland-data-control` and `image-data` features |
+| Images | `image` | Only for PNG, JPEG, GIF and WebP |
 | Copying by X11, also on GNOME | `x11rb`, `wl-clipboard-rs` | `arboard` uses them too, but refuses formats that it offers: see [that specification](archive/spec-clipboard.md) |
 | System calls | `rustix` | Renaming without replacing, for TREE-4; file attributes, for FILE-6; waiting for terminal input |
 | Temporary files | `tempfile` | |

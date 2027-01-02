@@ -2,15 +2,15 @@
 
 use yoke_syntax::markdown::{escaped, html};
 
-use super::{Asked, Export, Inside, Piece, Version};
+use super::{Asked, Content, Export, Inside, Piece, Version};
 use crate::words::{thought, told};
 
-/// The browser is told as well to load and run nothing.
+/// The browser is told as well to load and run nothing. Images are in the page.
 const HEAD: &str = r#"<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 "#;
@@ -72,7 +72,12 @@ fn part(piece: &Piece) -> String {
         Piece::Attached(name, kind, inside) => {
             let row = format!("attached: {} ({kind})", escaped(name));
             match inside {
-                Some(inside) => folded(&row, &text(inside)),
+                Some(Content::Text(inside)) => folded(&row, &text(inside)),
+                Some(Content::Image(address)) => {
+                    let (address, name) = (escaped(address), escaped(name));
+                    let image = format!("<img src=\"{address}\" alt=\"{name}\">\n");
+                    folded(&row, &image)
+                }
                 None => format!("<p class=\"note\">{row}</p>\n"),
             }
         }

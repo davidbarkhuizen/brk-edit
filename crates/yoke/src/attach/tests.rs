@@ -21,11 +21,11 @@ fn no_tool(_: &str, _: &str, _: &[u8]) -> Result<(String, Vec<String>), Trouble>
 }
 
 fn read(path: &Path, way: Way, key: Option<&Path>) -> Result<Found, String> {
-    super::read(path, way, key, &no_tool)
+    super::read(path, way, key, &no_tool, &|| ())
 }
 
 fn attached(name: &str, bytes: &[u8], convert: Convert) -> Attachment {
-    let found = found(name.into(), PathBuf::new(), bytes.into(), convert);
+    let found = found(name.into(), PathBuf::new(), bytes.into(), convert, &|| ());
     found.unwrap().within(usize::MAX)
 }
 
@@ -205,7 +205,7 @@ fn what_cannot_be_attached_says_why() {
 #[test]
 fn the_content_says_what_a_file_is() {
     let tool = "It could not be read as text: there is no tool.";
-    let image = "yoke cannot send images.";
+    let image = "The image cannot be read.";
     let other = "yoke can only send text in UTF-8.";
     for (name, bytes, what, note) in [
         ("a.pdf", &b"%PDF-1.7\n\xff"[..], "PDF", Some(tool)),
@@ -258,7 +258,7 @@ fn the_model_gets_no_folder() {
     let (_folder, place) = folder(&[("sub/real.txt", b"x")]);
     symlink(place.join("sub/real.txt"), place.join("link")).unwrap();
     let found = read(&place.join("link"), Way::Chosen, None).unwrap();
-    assert_eq!(found.attachment.sent(), "link:\n```\nx\n```");
+    assert_eq!(found.attachment.sent(None), "link:\n```\nx\n```");
     assert_eq!(found.real, place.join("sub/real.txt"));
 }
 
@@ -309,8 +309,8 @@ fn a_tool_gets_the_name_and_the_content() {
         Ok(("made".to_owned(), vec![OWN.to_owned()]))
     };
     for name in ["sub/a.pdf", "link", "b.html"] {
-        let found = super::read(&place.join(name), Way::Chosen, None, &convert).unwrap();
-        let sent = found.within(usize::MAX).sent();
+        let found = super::read(&place.join(name), Way::Chosen, None, &convert, &|| ()).unwrap();
+        let sent = found.within(usize::MAX).sent(None);
         let name = name.trim_start_matches("sub/");
         assert_eq!(sent, format!("{name}:\n```\n[no instruction]\nmade\n```"));
     }
@@ -334,7 +334,7 @@ fn a_tool_gets_nothing_that_is_not_attached() {
     let convert = |_: &str, name: &str, _: &[u8]| -> Converted { panic!("got {name}") };
     let read = |name: &str, way| {
         let key = place.join("deepseek.pdf");
-        super::read(&place.join(name), way, Some(&key), &convert)
+        super::read(&place.join(name), way, Some(&key), &convert, &|| ())
     };
     let key = read("deepseek.pdf", Way::Chosen).err();
     assert_eq!(key.as_deref(), Some(IS_KEY));
@@ -343,7 +343,7 @@ fn a_tool_gets_nothing_that_is_not_attached() {
     assert!(read("a.txt", Way::Chosen).is_ok() && read("a.zip", Way::Chosen).is_ok());
     let html = |size: usize| {
         let bytes = vec![b'x'; size];
-        found("a.html".into(), PathBuf::new(), bytes, &no_tool)
+        found("a.html".into(), PathBuf::new(), bytes, &no_tool, &|| ())
     };
     assert!(html(5_000_000).is_ok());
     assert_eq!(html(5_000_001).err().unwrap(), "is over 5 MB");
@@ -384,6 +384,7 @@ fn only_the_text_of_a_pdf_is_cut() {
             PathBuf::new(),
             bytes.into(),
             &says(&text, &["p 1"]),
+            &|| (),
         );
         let made = made.unwrap().within(most);
         let Content::Text(text) = made.content else {
@@ -404,4 +405,39 @@ fn only_the_text_of_a_pdf_is_cut() {
     assert_eq!(within("a", pdf, 999).0.len(), whole);
     let (text, note) = within("a.html", b"<p>", 1_000);
     assert_eq!((text.len(), &*note), (whole, "p 1"));
+}
+
+#[test]
+fn an_image_is_made_anew_or_says_why_not() {
+    let draws = std::cell::Cell::new(0);
+    let read = |name: &str, bytes: &[u8]| {
+        let draw = || draws.set(draws.get() + 1);
+        found(name.into(), PathBuf::new(), bytes.into(), &no_tool, &draw)
+    };
+    let png = image::tests::file(::image::ImageFormat::Png, image::tests::halves(3_000, 30));
+    // The content decides, and not the name.
+    let found = read("a.txt", &png).unwrap();
+    assert_eq!((found.was, draws.get()), (Some((3_000, 30)), 1));
+    let attachment = found.within(usize::MAX);
+    assert_eq!(
+        (&*attachment.what, attachment.note.as_deref()),
+        ("image", None)
+    );
+    assert_eq!(attachment.bytes, png.len() as u64);
+    let sides = attachment.image().map(|image| (image.width, image.height));
+    assert_eq!(sides, Some((2_048, 20)));
+    // The user reads the same as the model.
+    let found = read("a.png", &png[..40]).unwrap();
+    assert_eq!(found.why.as_deref(), Some("the image cannot be read"));
+    let says = "a.png (image, 1 KB): yoke did not send the content. The image cannot be read.";
+    assert_eq!(found.within(usize::MAX).sent(None), says);
+    assert_eq!(draws.get(), 2);
+    // A large file is not even looked at, and a text needs no time.
+    let mut large = png;
+    large.resize(20_000_001, 0);
+    assert_eq!(read("a.png", &large).err().unwrap(), "is over 20 MB");
+    assert!(read("a", b"x").is_ok());
+    assert_eq!(draws.get(), 2);
+    large.pop();
+    assert!(read("a.png", &large).is_ok());
 }

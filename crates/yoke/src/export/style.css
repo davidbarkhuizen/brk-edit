@@ -66,6 +66,7 @@ pre span { display: block; }
 .gone { background: var(--gone); }
 .new { background: var(--new); }
 details { margin: 0.4rem 0; font-size: 0.9rem; }
+img { max-width: 100%; height: auto; }
 summary { cursor: pointer; color: var(--dim); }
 blockquote { margin: 0.8rem 0; padding-left: 1rem; border-left: 3px solid var(--line); }
 .table { overflow-x: auto; }

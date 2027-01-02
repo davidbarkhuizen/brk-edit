@@ -15,13 +15,13 @@ use super::{Dialog, Update};
 use crate::app::{App, Focus, PASTE_WAIT, Wait, shown, shown_folder};
 use crate::attach::{self, Found, HTML_SOURCE, Stays, Way};
 use crate::config::expand;
-use crate::dialogs::{Attachment, Content};
+use crate::dialogs::{Attachment, Content, Image};
 use crate::disk::Id;
 use crate::llm;
 use crate::prompt::{Action, Item, List, PathField, Prompt};
 use crate::tools::servers::Trouble;
 use crate::tools::{self, Boxes, Servers};
-use crate::words::{count, label, size};
+use crate::words::{count, label, pixels, size};
 
 /// A paste with more characters or lines than this becomes an attachment.
 const LONG: usize = 2_000;
@@ -51,6 +51,7 @@ const PLACE_LEAST: usize = 10;
 const TOOLBOX: &str = "pdf";
 
 const PASTED: &str = "pasted text";
+const PASTED_IMAGE: &str = "pasted image";
 const CLIPBOARD: &str = "clipboard";
 const PATHS: &str = "paths";
 const NO_ANSWER: &str = "the clipboard does not answer";
@@ -70,13 +71,19 @@ enum Origin {
     /// From a tab, or with a question that came back.
     Elsewhere,
     Pasted(String),
+    /// Copied in another program, and perhaps nowhere else.
+    Image {
+        was: Option<(u32, u32)>,
+    },
     File {
         path: PathBuf,
         way: Way,
         /// What the row says about where it is.
         place: Option<Place>,
-        /// Why no tool has made text of it, as the user is told.
+        /// Why not all of it is sent, as the user is told.
         why: Option<String>,
+        /// How wide and high an image was.
+        was: Option<(u32, u32)>,
     },
 }
 
@@ -180,7 +187,12 @@ impl Pending {
     /// One that comes back with its question.
     pub fn again(number: u64, attachment: Attachment) -> Self {
         let origin = match &attachment.content {
-            Content::Text(text) if is_pasted(&attachment.name) => Origin::Pasted(text.clone()),
+            Content::Text(text) if is_pasted(&attachment.name, PASTED) => {
+                Origin::Pasted(text.clone())
+            }
+            Content::Image(_) if is_pasted(&attachment.name, PASTED_IMAGE) => {
+                Origin::Image { was: None }
+            }
             _ => Origin::Elsewhere,
         };
         Self::ready(number, origin, attachment)
@@ -211,7 +223,15 @@ impl Pending {
             Origin::Pasted(text) => Some(text.clone()),
             Origin::File { way, .. } if *way == Way::Chosen => None,
             Origin::File { path, .. } => Some(path.to_string_lossy().into_owned()),
-            Origin::Elsewhere => None,
+            Origin::Elsewhere | Origin::Image { .. } => None,
+        }
+    }
+
+    /// How much an image takes of what a dialog may have.
+    fn image_size(&self) -> usize {
+        match &self.state {
+            State::Ready(attachment) => attachment.image().map_or(0, |image| image.base64.len()),
+            State::Reading { .. } => 0,
         }
     }
 
@@ -283,16 +303,19 @@ fn is_long(text: &str) -> bool {
     text.chars().count() > LONG || text.lines().count() > HIGH
 }
 
-/// The name of a pasted text, and of the next ones.
-fn pasted_name(number: usize) -> String {
-    match number {
-        1 => PASTED.into(),
-        _ => format!("{PASTED} {number}"),
-    }
+/// The first name for something pasted that none of these has.
+fn free_name(waiting: &[Pending], first: &str) -> String {
+    // One of them is free, as there is one more than there are rows.
+    let mut names = (1..=waiting.len() + 1).map(|number| match number {
+        1 => first.to_owned(),
+        _ => format!("{first} {number}"),
+    });
+    let is_free = |name: &String| waiting.iter().all(|p| p.name() != name);
+    names.find(is_free).unwrap_or_default()
 }
 
-fn is_pasted(name: &str) -> bool {
-    let rest = name.strip_prefix(PASTED);
+fn is_pasted(name: &str, first: &str) -> bool {
+    let rest = name.strip_prefix(first);
     let is_number = |rest: &str| {
         rest.strip_prefix(' ')
             .is_some_and(|n| n.parse::<u8>().is_ok())
@@ -301,6 +324,74 @@ fn is_pasted(name: &str) -> bool {
 }
 
 impl Dialog {
+    /// Whether the model takes images: yes, no, or not known yet. What was
+    /// decided last counts until the server has answered.
+    pub(super) fn takes_images(&self) -> Option<bool> {
+        if let Some(details) = &self.details {
+            return Some(details.images);
+        }
+        let Some(Ok(start)) = &self.start else {
+            return None;
+        };
+        let last = self.exchanges.last()?;
+        let same = last.kind == start.server.kind() && last.model == start.model;
+        last.takes_images.filter(|_| same)
+    }
+
+    /// The bytes of base64 in all images: those that are part of the dialog, and
+    /// those that wait.
+    fn image_size(&self) -> usize {
+        let kept = self.exchanges.iter().filter(|exchange| exchange.stays());
+        let kept = kept.flat_map(|exchange| exchange.images());
+        let kept: usize = kept.map(|image| image.base64.len()).sum();
+        kept + self.attached.iter().map(Pending::image_size).sum::<usize>()
+    }
+
+    pub(super) fn has_images(&self) -> bool {
+        self.image_size() > 0
+    }
+
+    /// Whether there is room for more images in the dialog, or why not.
+    fn image_room(&self, new: &[Pending]) -> Result<(), String> {
+        let more: usize = new.iter().map(Pending::image_size).sum();
+        if more == 0 || self.image_size() + more <= self.most_images {
+            return Ok(());
+        }
+        let most = self.most_images / 1_000_000;
+        let setting = "(image-mb in llm.toml)";
+        Err(format!(
+            "not attached: over {most} MB of images in this dialog {setting}"
+        ))
+    }
+
+    /// What the row of an image says, after that it is one.
+    fn says_of_image(&self, image: &Image, bytes: u64, was: Option<(u32, u32)>) -> String {
+        let bytes = size(bytes);
+        let model = match &self.start {
+            Some(Ok(start)) if !start.model.is_empty() => printable(&start.model),
+            _ => return format!("{bytes} → sent if the model takes images"),
+        };
+        match self.takes_images() {
+            Some(true) => {
+                let now = (image.width, image.height);
+                let was = was.unwrap_or(now);
+                let sent = match was == now {
+                    true => "as an image".into(),
+                    false => pixels(now),
+                };
+                // Never less than it is.
+                let used = self.image_size().div_ceil(100_000) as f64 / 10.0;
+                let most = self.most_images / 1_000_000;
+                format!("{} → {sent}, images {used:.1} of {most} MB", pixels(was))
+            }
+            Some(false) => format!("{bytes} → not sent to {model}: no images"),
+            None if self.no_details.is_some() => {
+                format!("{bytes} → {model} could not be looked up. Enter tries again")
+            }
+            None => format!("{bytes} → asking whether {model} takes images"),
+        }
+    }
+
     /// A row for each attachment of the next message.
     pub fn attached_rows(&self) -> Vec<AttachedRow> {
         let context = self.context();
@@ -349,7 +440,15 @@ impl Dialog {
                                 }
                             }
                         }
-                        Content::Image(_) | Content::Nothing => {
+                        Content::Image(image) => {
+                            let was = match pending.origin {
+                                Origin::File { was, .. } | Origin::Image { was } => was,
+                                _ => None,
+                            };
+                            let says = self.says_of_image(image, attachment.bytes, was);
+                            format!("{what}, {says}")
+                        }
+                        Content::Nothing => {
                             format!("{what}, {bytes} → only name, type and size")
                         }
                     }
@@ -437,10 +536,10 @@ impl Dialog {
         self.attached.iter().any(|p| p.for_box().is_some())
     }
 
-    /// Whether there is pasted text, which may be nowhere else. Files are.
+    /// Whether there is something pasted, which may be nowhere else. Files are.
     pub fn has_pasted(&self) -> bool {
         let mut origins = self.attached.iter().map(|p| &p.origin);
-        origins.any(|origin| matches!(origin, Origin::Pasted(_)))
+        origins.any(|origin| matches!(origin, Origin::Pasted(_) | Origin::Image { .. }))
     }
 
     fn place(&self, number: u64) -> Option<usize> {
@@ -507,6 +606,17 @@ impl App {
                 return self.attach_files(id, late.unwrap_or(usize::MAX), files, Way::Copied);
             }
             Taken::Text(text) => self.clipboard.paste(Some(text)),
+            Taken::Image {
+                width,
+                height,
+                pixels,
+            } => {
+                let place = late.unwrap_or(usize::MAX);
+                return self.attach_image(id, place, (width, height), pixels);
+            }
+            Taken::BadImage => {
+                return Err("not attached: the image in the clipboard cannot be read".into());
+            }
             Taken::Nothing => return Err(NOTHING.into()),
             Taken::Failed => return Err(NO_ANSWER.into()),
             Taken::Unreachable { remote } => {
@@ -606,13 +716,50 @@ impl App {
             return Ok(());
         };
         let text = with_line_ends(&join(pieces, "\n"), false);
-        let is_free = |name: &String| dialog.attached.iter().all(|p| p.name() != name);
-        // One of them is free, as there is one more than there are rows.
-        let mut names = (1..=dialog.attached.len() + 1).map(pasted_name);
-        let name = names.find(is_free).unwrap_or_default();
+        let name = free_name(&dialog.attached, PASTED);
         let origin = Origin::Pasted(text.clone());
         let new = Pending::ready(number, origin, Attachment::text(name, text));
         self.add_rows(id, place, vec![new], "the pasted text")
+    }
+
+    /// Attaches an image of these pixels, once it is made anew.
+    fn attach_image(
+        &mut self,
+        id: Id,
+        place: usize,
+        (width, height): (usize, usize),
+        pixels: Vec<u8>,
+    ) -> Result<(), String> {
+        self.last_id += 1;
+        let number = self.last_id;
+        let Some(dialog) = self.dialog(id) else {
+            return Ok(());
+        };
+        let name = free_name(&dialog.attached, PASTED_IMAGE);
+        let stop = Arc::new(AtomicBool::new(false));
+        let row = Pending {
+            number,
+            origin: Origin::Image { was: None },
+            state: State::Reading {
+                what: Reading::File {
+                    batch: number,
+                    name: name.clone(),
+                    machine: None,
+                    _stop: Stop(Arc::clone(&stop)),
+                },
+                // It ends by itself.
+                until: None,
+            },
+        };
+        self.add_rows(id, place, vec![row], "")?;
+        // No image has so many.
+        let side = |size: usize| u32::try_from(size).unwrap_or(u32::MAX);
+        let sides = (side(width), side(height));
+        self.in_background(id, move |send| {
+            let image = attach::copied_image(name, sides, pixels);
+            send(Update::Read(number, Box::new(image)));
+        });
+        Ok(())
     }
 
     /// Adds all of them at this place, or says why there is no room.
@@ -627,6 +774,7 @@ impl App {
             return Ok(());
         };
         room(&dialog.attached, &new, name)?;
+        dialog.image_room(&new)?;
         let place = place.min(dialog.attached.len());
         dialog.attached.splice(place..place, new);
         Ok(())
@@ -742,6 +890,7 @@ impl App {
                 way,
                 place: None,
                 why: None,
+                was: None,
             },
             state: State::Reading {
                 what: Reading::File {
@@ -775,7 +924,13 @@ impl App {
                     let begins = |machine| send(Update::Converts(batch, number, machine));
                     servers.convert((TOOLBOX, tool), name, bytes, &stop, begins)
                 };
-                let read = attach::read(&path, way, key.as_deref(), &convert);
+                // Others can be before it, and it may be large.
+                let draws = || send(Update::Converts(batch, number, None));
+                // Without its row, nobody waits for it.
+                let read = match stop.load(Ordering::Relaxed) {
+                    true => Err(String::new()),
+                    false => attach::read(&path, way, key.as_deref(), &convert, &draws),
+                };
                 send(Update::Read(number, Box::new(read)));
             }
         });
@@ -789,17 +944,20 @@ impl App {
             return;
         };
         let name = printable(row.name());
-        let result = match (found, row.origin) {
-            (Ok(found), Origin::File { path, way, .. }) => {
-                let place = self.place_shown(&path, &found.real);
-                let waiting = self.dialog(id).map_or(0, |d| text_in(&d.attached));
-                let why = found.why.clone();
-                let origin = Origin::File {
-                    path,
-                    way,
-                    place,
-                    why,
+        let result = match found {
+            Ok(found) => {
+                let was = found.was;
+                let origin = match row.origin {
+                    Origin::File { path, way, .. } => Origin::File {
+                        place: self.place_shown(&path, &found.real),
+                        why: found.why.clone(),
+                        path,
+                        way,
+                        was,
+                    },
+                    _ => Origin::Image { was },
                 };
+                let waiting = self.dialog(id).map_or(0, |d| text_in(&d.attached));
                 let attachment = found.within(LARGEST.saturating_sub(waiting));
                 // The file itself can be small.
                 let name = match &*attachment.what {
@@ -809,8 +967,7 @@ impl App {
                 let new = Pending::ready(number, origin, attachment);
                 self.add_rows(id, at, vec![new], &name)
             }
-            (Ok(_), _) => Ok(()),
-            (Err(why), _) => Err(format!("not attached: {name} {why}")),
+            Err(why) => Err(format!("not attached: {name} {why}")),
         };
         self.say_if_refused(result);
     }
@@ -1018,7 +1175,7 @@ mod tests {
             ("pasted text.md", false),
             ("a pasted text", false),
         ] {
-            assert_eq!(is_pasted(name), expected, "{name}");
+            assert_eq!(is_pasted(name, PASTED), expected, "{name}");
         }
     }
 

@@ -93,22 +93,27 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-6 | `servers_describe_their_models`, `addresses_are_near_or_remote`, `a_silent_ollama_is_asked_what_it_does`, `the_model_and_its_thinking_can_be_changed` | Tab 1 |
 | LLM-7 | `a_dialog_is_kept_and_goes_on_where_it_was`, `dialogs_come_back_whole_and_go_on`, `quitting_waits_until_the_reply_is_kept`, `a_dialog_that_cannot_be_kept_says_so` | Tab 8 |
 | LLM-8 | `dialogs_are_cleared_after_asking`, `clearing_leaves_open_dialogs_and_other_files` | |
-| LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question` | Tab 6 |
-| ATT-1 | `a_paste_ends_an_older_notice`, `files_dragged_into_the_terminal_are_attached`, `copied_files_are_attached_also_if_they_come_late`, `a_file_is_attached_by_its_path`, `a_paste_that_tmux_knows_better_can_be_files`, `paths_are_split_as_a_shell_does`, `long_text_becomes_an_attachment`, `long_is_more_than_the_box_can_show`, `only_the_box_of_a_dialog_attaches`, `a_paste_that_tmux_knows_better_can_be_long`, `what_yoke_copied_keeps_its_pieces` | Tab 22, 24, 25, 26 |
-| ATT-2 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_low_window_has_one_line_for_what_is_attached`, `names_are_cut_first_and_safe_to_show`, `a_row_says_how_much_of_the_context_it_takes`, `a_row_says_where_a_link_leads`, `a_folder_is_left_out_if_too_little_of_it_would_be_seen` | Tab 22 |
+| LLM-9 | `files_and_selections_are_attached`, `attachments_come_before_the_question`, `images_go_with_their_message_and_it_says_which_is_which` | Tab 6, 28 |
+| ATT-1 | `a_paste_ends_an_older_notice`, `files_dragged_into_the_terminal_are_attached`, `copied_files_are_attached_also_if_they_come_late`, `a_file_is_attached_by_its_path`, `a_paste_that_tmux_knows_better_can_be_files`, `paths_are_split_as_a_shell_does`, `long_text_becomes_an_attachment`, `long_is_more_than_the_box_can_show`, `only_the_box_of_a_dialog_attaches`, `a_paste_that_tmux_knows_better_can_be_long`, `what_yoke_copied_keeps_its_pieces`, `a_copied_image_is_attached` | Tab 22, 24, 25, 26, 28 |
+| ATT-2 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_low_window_has_one_line_for_what_is_attached`, `names_are_cut_first_and_safe_to_show`, `a_row_says_how_much_of_the_context_it_takes`, `a_row_says_where_a_link_leads`, `a_folder_is_left_out_if_too_little_of_it_would_be_seen`, `images_go_with_their_message_and_it_says_which_is_which` | Tab 22, 28 |
 | ATT-3 | By design: only sending a message uses what is attached | |
-| ATT-4 | `a_folder_hides_neither_the_name_nor_what_is_sent`, `files_dragged_into_the_terminal_are_attached`, `the_content_says_what_a_file_is`, `the_model_hears_what_it_does_not_get`, `a_server_that_cannot_read_a_file_says_why`, `a_note_is_for_the_row_only_if_it_is_about_this_file` | |
+| ATT-4 | `a_folder_hides_neither_the_name_nor_what_is_sent`, `files_dragged_into_the_terminal_are_attached`, `the_content_says_what_a_file_is`, `the_model_hears_what_it_does_not_get`, `a_server_that_cannot_read_a_file_says_why`, `a_note_is_for_the_row_only_if_it_is_about_this_file`, `a_damaged_image_is_only_a_name`, `a_model_gets_all_images_or_none` | |
 | ATT-5 | `an_attachment_is_removed_by_mouse_key_and_palette`, `a_late_answer_without_its_row_is_dropped` | Tab 22 |
 | ATT-6 | `what_was_pasted_can_go_into_the_box_after_all`, `a_refused_question_brings_its_attachments_back`, `a_dragged_file_can_be_a_path_in_the_box` | Tab 22 |
 | ATT-7 | `the_menu_of_the_box_always_has_paste`, `names_and_default_keys_are_unique` | |
+| ATT-8 | `servers_say_whether_a_model_takes_images`, `images_are_sent_as_each_server_wants_them`, `a_model_gets_all_images_or_none`, `nothing_is_sent_before_it_is_known_whether_the_model_takes_images`, `a_dialog_without_images_asks_nothing_about_them`, `images_go_with_their_message_and_it_says_which_is_which`, `images_survive_opening_the_dialog_again` | Tab 28, 29 |
 | ATT-9 | `the_content_says_what_a_file_is` | |
-| ATT-10 | `what_cannot_be_attached_says_why`, `unusual_files_are_recognised`, `files_that_are_read_in_order_each_have_their_time`, `a_tool_gets_nothing_that_is_not_attached`, `a_pdf_becomes_text_before_it_is_sent` | |
-| ATT-12 | `every_kind_of_attachment_comes_back`, `an_image_that_is_missing_was_not_kept`, `the_model_hears_what_it_does_not_get` | |
+| ATT-10 | `what_cannot_be_attached_says_why`, `unusual_files_are_recognised`, `files_that_are_read_in_order_each_have_their_time`, `a_tool_gets_nothing_that_is_not_attached`, `a_pdf_becomes_text_before_it_is_sent`, `an_image_is_made_anew_or_says_why_not`, `an_image_with_too_many_pixels_is_never_decoded`, `a_damaged_image_never_ends_the_thread` | |
+| ATT-11 | `a_photo_stands_upright_and_says_no_place` | |
+| ATT-12 | `every_kind_of_attachment_comes_back`, `an_image_that_is_missing_was_not_kept`, `the_model_hears_what_it_does_not_get`, `images_survive_opening_the_dialog_again` | |
 | ATT-13 | `dialogs_of_other_versions_are_not_listed_but_cleared`, `clearing_leaves_open_dialogs_and_other_files` | |
 | ATT-14 | By design: paths are looked up where yoke runs | Tab 26 |
 | ATT-15 | `nothing_older_is_pasted`, `a_desktop_without_text_is_not_one_that_fails`, `a_clipboard_in_time_pastes_at_the_cursor`, `a_slow_clipboard_gets_a_row`, `a_silent_clipboard_is_given_up`, `late_text_finds_its_own_dialog`, `two_slow_pastes_both_arrive`, `a_late_answer_without_its_row_is_dropped`, `a_question_that_comes_up_does_not_get_the_text`, `text_for_a_tab_that_is_not_in_front_gets_a_row` | Tab 23 |
-| ATT-16 | `the_messages_show_the_text_that_was_sent` | Tab 22 |
-| Closing with attachments | `what_was_pasted_is_not_closed_without_asking` | |
+| ATT-16 | `the_messages_show_the_text_that_was_sent`, `the_messages_show_how_an_image_was_sent` | Tab 22 |
+| ATT-17 | `all_images_of_a_dialog_together_have_a_limit`, `a_question_that_comes_back_does_not_count_its_images_twice`, `the_settings_for_models_are_read_and_mistakes_explained` | |
+| Making images anew | `a_photo_stands_upright_and_says_no_place`, `only_large_images_are_made_smaller`, `an_animation_gives_its_first_picture`, `a_large_png_becomes_a_jpeg_unless_one_can_see_through` | Tab 28 |
+| Images from the clipboard | `a_copied_image_is_attached`, `a_copied_image_that_cannot_be_used_says_why`, `an_image_that_cannot_be_read_is_not_a_clipboard_that_fails` | Tab 23 |
+| Closing with attachments | `what_was_pasted_is_not_closed_without_asking`, `a_copied_image_is_attached` | |
 | Limits of attachments | `the_limits_are_for_all_of_a_message`, `every_way_in_has_the_same_limits`, `more_files_than_there_is_room_for_are_not_attached`, `a_file_that_cannot_be_attached_says_why`, `only_the_text_of_a_pdf_is_cut`, `a_long_pdf_is_cut_and_a_long_page_is_refused` | Tab 26 |
 | PDF and HTML | `a_pdf_becomes_text_before_it_is_sent`, `nothing_goes_to_a_server_that_the_user_has_off`, `a_server_that_cannot_read_a_file_says_why`, `removing_a_row_or_its_dialog_ends_the_call`, `a_file_is_turned_into_text_whole`, `a_file_goes_only_to_a_tool_that_just_reads_it`, `reading_a_file_can_be_stopped`, `a_tool_gets_the_name_and_the_content`, `a_tool_gets_nothing_that_is_not_attached` | Tab 27 |
 | The name of a file for the model | `the_model_gets_no_folder`, `a_name_cannot_look_like_other_text` | |
@@ -127,13 +132,13 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-22 | By design: there is one text, and nothing asks which server it is for | |
 | LLM-23 | `markdown_opens_in_a_tab_and_is_saved_from_there`, `html_is_saved_without_a_tab`, `quitting_waits_for_an_export`, `names_come_from_the_first_question` | Tab 19 |
 | LLM-24 | `the_summary_is_the_conversation`, `the_html_has_the_same_parts_in_the_same_order`, `only_a_whole_dialog_is_exported` | Tab 19 |
-| LLM-25 | `the_summary_is_the_conversation`, `the_detail_has_all_of_it`, `the_html_has_the_same_parts_in_the_same_order` | Tab 19 |
+| LLM-25 | `the_summary_is_the_conversation`, `the_detail_has_all_of_it`, `the_html_has_the_same_parts_in_the_same_order`, `only_the_detail_as_html_shows_images` | Tab 19, 30 |
 | LLM-26 | `folding_changes_neither_a_copy_nor_an_export` | |
 | LLM-27 | `nothing_reaches_the_next_message`, `commonmark_examples_stay_apart`, `no_message_changes_those_after_it`, `every_element_of_the_commonmark_examples_is_closed` | Tab 19 |
 | LLM-28 | `html_is_shown_as_text`, `a_browser_only_gets_what_is_harmless`, `nothing_from_outside_acts_in_the_html`, `no_message_changes_those_after_it` | |
 | LLM-29 | `the_summary_is_the_conversation`, `the_html_has_the_same_parts_in_the_same_order` | |
 | LLM-30 | By design: an export only reads the dialog, and nothing in it uses the network | |
-| LLM-31 | `nothing_from_outside_acts_in_the_html` | Tab 19 |
+| LLM-31 | `nothing_from_outside_acts_in_the_html`, `only_the_detail_as_html_shows_images` | Tab 19, 30 |
 | LLM-32 | | Tab 19 |
 | LLM-33 | `what_cannot_be_shown_is_there_as_source`, `a_browser_only_gets_what_is_harmless` | |
 | LLM-34 | `folding_changes_neither_a_copy_nor_an_export`, `only_a_whole_dialog_is_exported`, `the_mouse_selects_in_the_messages`, `copies_from_a_dialog_have_tabs_and_no_control_characters` | Tab 13 |
@@ -149,7 +154,7 @@ How each requirement in [the specification](spec.md) is checked. `cargo test --w
 | LLM-46, LLM-48 | `a_server_that_is_away_is_waited_for`, `a_request_that_is_sent_slowly_is_not_given_up`, `a_server_that_stops_reading_is_given_up`, `a_model_that_looks_at_a_picture_for_long_is_waited_for` | |
 | LLM-47 | `each_failure_says_whether_to_try_again`, `a_new_key_counts_in_an_open_dialog` | |
 | LLM-49 | `the_user_sees_the_pause_and_can_end_it`, `without_a_step_the_question_comes_back_from_a_pause` | |
-| LLM-50 | `pauses_grow_and_have_no_end`, `replies_that_break_off_are_not_asked_for_without_end`, `replies_that_keep_breaking_off_hold_the_question` | |
+| LLM-50 | `pauses_grow_and_have_no_end`, `replies_that_break_off_are_not_asked_for_without_end`, `replies_that_keep_breaking_off_hold_the_question`, `images_that_a_server_refuses_are_not_sent_without_end`, `images_that_a_server_never_takes_come_back` | |
 | LLM-51 | `each_failure_says_whether_to_try_again`, `the_terminal_waits_for_a_server_that_is_away` | |
 | LLM-52 | `thinking_has_a_colour_of_its_own`, `the_template_shows_the_dark_theme`, `a_theme_changes_only_what_it_lists` | Tab 7 |
 | LLM-53 | `opened_thinking_stays_open_and_in_place`, `thinking_that_is_not_opened_passes_by` | Tab 7 |
@@ -294,7 +299,7 @@ Measured with `tools/measure.py` on 29 December 2026, with the release build of 
 | Typing in a 10 MB line | exempt | 4.8 ms, 95th percentile |
 | Search a workspace of 10,000 files, 95 MB | 500 ms | about 40 ms |
 | Processor use when idle | about 0% | 0.0% |
-| Program size | 10 MB | 9.2 MB, with full link-time optimisation. Without that it was 10.0 MB on 31 December 2026, and 8.7 MB at `5025401`, before tools and selecting in dialogs |
+| Program size | 20 MB | 10.5 MB, with full link-time optimisation. Before images in dialogs, it was 9.2 MB. Without that optimisation it was 10.0 MB on 31 December 2026, and 8.7 MB at `5025401`, before tools and selecting in dialogs |
 
 ## Checks by hand
 
@@ -396,11 +401,15 @@ The tab, for both servers:
 20. With yoke-web-service and SearXNG running, and `web` and `pdf` on `offer`, ask for something that needs a search, and for something in a scanned PDF. Each search and address is shown before it is sent. Stop the service, and begin another dialog: the header says that there is no server, and the dialog works.
 21. With tools on `on` and edits allowed, ask for a text file to be added to another and then deleted. Nothing happens before `c`. Then the text is in the other file, and the old file is in the trash of the desktop.
 22. Paste 30 lines into the box, with `Ctrl+V` and with the terminal's own paste command. Each is a row. Remove one with its `×`, put the other into the box with the menu of the right button, and undo that. Paste again, send it, and open its row in the messages.
-23. Copy a picture, and press `Ctrl+V` in the box: yoke says `nothing to paste here`, also if text was copied in yoke before. Over SSH, `Ctrl+V` pastes what was copied in yoke.
-24. Make two text files with blanks in their names, such as `my first file.txt`, in a folder outside the workspace. Drag one from the file manager into the terminal, on the message box: it has a row with its name and folder, and nothing is in the box. Drag both at once: two rows. Drag a picture: its row says that only name, type and size are sent. Do all of it again in tmux, and in each terminal in use.
+23. Copy a picture in a browser, and press `Ctrl+V` in the box: there is a row `pasted image` with its size in pixels. Do the same after a screenshot, and also if text was copied in yoke before. Copy cells of a spreadsheet: they come as text. Over SSH, `Ctrl+V` pastes what was copied in yoke.
+24. Make two text files with blanks in their names, such as `my first file.txt`, in a folder outside the workspace. Drag one from the file manager into the terminal, on the message box: it has a row with its name and folder, and nothing is in the box. Drag both at once: two rows. Drag a picture: its row says how it is sent. Do all of it again in tmux, and in each terminal in use.
 25. Select the same two files in the file manager, press `Ctrl+C` there, and `Ctrl+V` in the message box: two rows. Do it again in tmux. Copy the path of a file as text, and press `Ctrl+V`: it stays text.
 26. Copy 200 KB of text and use the terminal's own paste command in the message box: one row, with the right number of lines. Put it into the box and look at its end. Paste 1 MB: `not attached: the pasted text is over 256 KB`, nothing is in the box, and nothing was sent. Do both again in tmux, and over SSH. Over SSH, drag a file that is only on the desktop: its path is text in the box.
 27. With yoke-web-service running and `pdf` on `offer`, attach a scanned PDF of more than 5 pages, and a page that was saved in a browser. While the service works, the row says `reading …`, with the name of the machine if it is another one, and the box can be used. Then it says which pages were read. Send both, and open their rows in the messages: the text is there, and nothing in it tells the model to call a tool. Attach the PDF again and remove its row at once: the service stops. Set `pdf` to `off`, and attach both again: the rows say why there is no text.
+28. Attach two pictures, a photo with a place and a screenshot with small text, and ask about each by its name. Do it with each server. The answers fit, and the photo stands upright.
+29. Change to a model without images: the rows say `not sent`, and below the question it says once that the images are not sent. Change back, and ask about them again: the model sees them. Stop the server, open that dialog again and change the model: `Enter` keeps the message and says why.
+30. Export that dialog as HTML in detail, and open it in Firefox and Chromium: the folded rows show the pictures, also in a narrow window, and the network panel stays empty except for the file.
+31. Fill a dialog with almost 10 MB of images, and ask two questions over Wi-Fi. The editor stays usable while it sends.
 
 ### Results on 29 December 2026
 

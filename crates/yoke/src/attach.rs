@@ -3,6 +3,8 @@
 //!
 //! Disks can be slow, so all but `paths` is for a thread of its own.
 
+mod image;
+
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -15,9 +17,12 @@ use yoke_workspace::{LoadError, Rules, glance};
 use crate::dialogs::{Attachment, Content};
 use crate::tools::servers::Trouble;
 
+use self::image::Made;
+
 /// The largest file that is read, in bytes.
 const LARGEST: u64 = 50_000_000;
 const LARGEST_HTML: u64 = 5_000_000;
+const LARGEST_IMAGE: u64 = 20_000_000;
 
 /// The least room for the text of a PDF that is cut, in bytes.
 const LEAST: usize = 1_000;
@@ -77,7 +82,9 @@ pub struct Found {
     notes: Vec<String>,
     /// Why a tool has made no text of it, for the user alone.
     pub why: Option<String>,
-    /// Where it is, behind all links.
+    /// How wide and high an image was before it was made anew.
+    pub was: Option<(u32, u32)>,
+    /// Where it is, behind all links. Empty if it is no file.
     pub real: PathBuf,
 }
 
@@ -255,8 +262,15 @@ fn cannot(error: &io::Error) -> String {
 }
 
 /// Reads a file to attach it, or says why not, in words that follow its name.
-/// `key` is where yoke's API key would be.
-pub fn read(path: &Path, way: Way, key: Option<&Path>, convert: Convert) -> Result<Found, String> {
+/// `key` is where yoke's API key would be. `draws` is called before an image is
+/// worked on, which can take longer than reading.
+pub fn read(
+    path: &Path,
+    way: Way,
+    key: Option<&Path>,
+    convert: Convert,
+    draws: &dyn Fn(),
+) -> Result<Found, String> {
     let real = regular(path)?;
     if is_key(&real, key) {
         return Err(IS_KEY.into());
@@ -276,12 +290,29 @@ pub fn read(path: &Path, way: Way, key: Option<&Path>, convert: Convert) -> Resu
     }
     // The model does not get to know the folder.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    found(name.into_owned(), real, bytes, convert)
+    found(name.into_owned(), real, bytes, convert, draws)
+}
+
+/// The same for an image that was copied in another program, as its pixels.
+pub fn copied_image(
+    name: String,
+    (width, height): (u32, u32),
+    pixels: Vec<u8>,
+) -> Result<Found, String> {
+    let made = image::from_pixels(width, height, pixels)?;
+    let size = made.bytes;
+    Ok(Sent::image(made).found(name, size, PathBuf::new()))
 }
 
 /// What the model gets. The content says what it is. The name only decides
 /// about text.
-fn found(name: String, real: PathBuf, bytes: Vec<u8>, convert: Convert) -> Result<Found, String> {
+fn found(
+    name: String,
+    real: PathBuf,
+    bytes: Vec<u8>,
+    convert: Convert,
+    draws: &dyn Fn(),
+) -> Result<Found, String> {
     let size = bytes.len() as u64;
     let start = &bytes[..bytes.len().min(1_024)];
     let has_mark = start.windows(5).any(|part| part == b"%PDF-");
@@ -317,25 +348,26 @@ fn found(name: String, real: PathBuf, bytes: Vec<u8>, convert: Convert) -> Resul
         }
         Ok(text) => Sent::new("text", whole(text), None),
         Err(bytes) if has_mark => pdf(&bytes),
-        Err(_) if is_image => Sent::only_name("image", "yoke cannot send images."),
+        Err(_) if is_image && size > LARGEST_IMAGE => {
+            return Err(format!("is over {} MB", LARGEST_IMAGE / 1_000_000));
+        }
+        Err(bytes) if is_image => {
+            draws();
+            match image::from_file(&bytes) {
+                Ok(made) => Sent::image(made),
+                Err(why) => Sent {
+                    why: Some(format!("the image {why}")),
+                    ..Sent::only_name("image", &format!("The image {why}."))
+                },
+            }
+        }
         Err(_) => {
             let ending = ending.filter(|ending| !KNOWN.contains(&ending.as_str()));
             let what = ending.as_deref().unwrap_or("binary");
             Sent::only_name(what, "yoke can only send text in UTF-8.")
         }
     };
-    Ok(Found {
-        attachment: Attachment {
-            name,
-            what: sent.what,
-            bytes: size,
-            content: sent.content,
-            note: sent.note,
-        },
-        notes: sent.notes,
-        why: sent.why,
-        real,
-    })
+    Ok(sent.found(name, size, real))
 }
 
 fn whole(mut text: String) -> Content {
@@ -352,6 +384,7 @@ struct Sent {
     note: Option<String>,
     notes: Vec<String>,
     why: Option<String>,
+    was: Option<(u32, u32)>,
 }
 
 impl Sent {
@@ -362,6 +395,30 @@ impl Sent {
             note,
             notes: Vec::new(),
             why: None,
+            was: None,
+        }
+    }
+
+    fn image(made: Made) -> Self {
+        Self {
+            was: Some(made.was),
+            ..Self::new("image", Content::Image(made.image), None)
+        }
+    }
+
+    fn found(self, name: String, bytes: u64, real: PathBuf) -> Found {
+        Found {
+            attachment: Attachment {
+                name,
+                what: self.what,
+                bytes,
+                content: self.content,
+                note: self.note,
+            },
+            notes: self.notes,
+            why: self.why,
+            was: self.was,
+            real,
         }
     }
 
@@ -437,5 +494,7 @@ fn ending(name: &str) -> Option<String> {
     fits.then(|| ending.to_lowercase())
 }
 
+#[cfg(test)]
+pub use self::image::tests as images;
 #[cfg(test)]
 mod tests;

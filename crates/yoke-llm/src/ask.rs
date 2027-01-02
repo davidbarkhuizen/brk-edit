@@ -81,7 +81,7 @@ pub(crate) fn ask_within(
     };
     thread::spawn(move || {
         // Before any clock runs, as it takes time if there are large images.
-        let body = wire::body(&request).to_string();
+        let body = wire::body(&request);
         let images = has_images(&request);
         let Request { server, model, .. } = request;
         let mut reply = Reply::default();
@@ -94,7 +94,7 @@ pub(crate) fn ask_within(
             thread::spawn(move || {
                 let sent = || drop(signals.send(Signal::Sent));
                 let lines = |line| signals.send(Signal::Line(line)).is_ok();
-                let end = read(&agent, &server, &body, sent, lines);
+                let end = read(&agent, &server, body, sent, lines);
                 let _ = signals.send(Signal::End(end));
             });
         }
@@ -215,7 +215,7 @@ impl<F: FnMut()> Read for Watched<'_, F> {
 fn read(
     agent: &Agent,
     server: &crate::Server,
-    body: &str,
+    body: String,
     sent: impl FnMut(),
     mut line: impl FnMut(Vec<u8>) -> bool,
 ) -> Result<(), Failure> {
@@ -226,12 +226,14 @@ fn read(
     }
     // Otherwise it would go in chunks, as a reader has no known size.
     let request = request.header("Content-Length", body.len());
-    let mut body = Watched {
+    let mut watched = Watched {
         rest: body.as_bytes(),
         taken: sent,
     };
-    let body = SendBody::from_reader(&mut body);
-    let mut response = request.send(body).map_err(|e| server.explain(&e))?;
+    let sending = SendBody::from_reader(&mut watched);
+    let mut response = request.send(sending).map_err(|e| server.explain(&e))?;
+    // It can be large, and the reply can take long.
+    drop(body);
     server.check(&mut response)?;
     let mut reader = BufReader::new(response.into_body().into_reader());
     loop {

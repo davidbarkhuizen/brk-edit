@@ -15,7 +15,7 @@ To copy a part of the messages, drag over it and press `Ctrl+C`, or right-click 
 | **Markdown,** to go on working with | Opens in a tab, and asks where to save it | The same |
 | **HTML,** one file to read or pass on in any browser | Asks where to save it | The same |
 
-The summary is what **Copy LLM Dialog** copies. The detail also has the system prompt, the thinking, the texts that you attached, and what each tool was asked and found. In the HTML these are folded. HTML in a message is shown as text, and the HTML file runs no scripts and loads nothing.
+The summary is what **Copy LLM Dialog** copies. The detail also has the system prompt, the thinking, the texts that you attached, and what each tool was asked and found. In the HTML these are folded. HTML in a message is shown as text, and the HTML file runs no scripts and loads nothing. The detail as HTML also has the images that you attached. The Markdown only names them.
 
 Before you pass an export on:
 
@@ -23,7 +23,7 @@ Before you pass an export on:
 - **Both are made from the dialog.** What you take out of the Markdown is still in the HTML. To pass on a shorter version, use the Markdown.
 - yoke adds neither the address of your server nor the path of your workspace.
 - A dialog is readable only by you, but an export has the usual rights of a new file. In a workspace, it can be committed to Git, and models with tools can read it.
-- An image in the Markdown can be loaded by the program that shows it, which tells its server so. The HTML only has a link to it.
+- An image that a message links to can be loaded from the Markdown by the program that shows it, which tells its server so. The HTML only has a link to it.
 
 ## Dialogs from before
 
